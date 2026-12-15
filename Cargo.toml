@@ -2,8 +2,9 @@
 #
 # This file defines a cargo "workspace": several crates built together.
 #   - the root package (Vesper) is OUR app (src/)
-#   - crates/rnote-engine and crates/rnote-compose are a vendored copy of
-#     Rnote v0.14.2 (see crates/UPSTREAM.md) that we are allowed to modify.
+#   - crates/vesper-engine and crates/vesper-compose are Vesper's own engine:
+#     it started as a copy of Rnote v0.14.2's engine (GPL-3.0) and is now
+#     changed freely, without following Rnote (see crates/ENGINE.md).
 
 [package]
 name = "vesper"
@@ -11,45 +12,46 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-or-later"
-description = "Personal pen-first note taking app (Rnote engine)"
+description = "Personal pen-first note taking app"
 
 [dependencies]
-rnote-engine = { workspace = true, features = ["ui"] }
-rnote-compose = { workspace = true }
+vesper-engine = { workspace = true, features = ["ui"] }
+vesper-compose = { workspace = true }
 adw = { workspace = true }
 anyhow = { workspace = true }
 gtk4 = { workspace = true }
+image = { workspace = true }
 nalgebra = { workspace = true }
 pangocairo = "0.21"
 parry2d-f64 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+slotmap = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+zip = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
 
 [workspace]
-members = ["crates/rnote-compose", "crates/rnote-engine"]
+members = ["crates/vesper-compose", "crates/vesper-engine"]
 resolver = "2"
 
 # The engine crates read these shared values with "xxx.workspace = true".
-# version must stay 0.14.2: the engine writes it into .rnote files.
 [workspace.package]
 authors = ["The Rnote Authors", "Vesper"]
 edition = "2024"
-homepage = "https://rnote.flxzt.net"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/flxzt/rnote"
+repository = "https://github.com/yuhari278/Vesper"
 rust-version = "1.89"
-version = "0.14.2"
+version = "0.1.0"
 
-# Copied unchanged from Rnote v0.14.2's Cargo.toml so the engine builds
-# with exactly the versions it was tested with.
+# Versions as in Rnote v0.14.2's Cargo.toml (the engine was tested with
+# them), minus what Vesper doesn't use, plus zip for .vspr files.
 [workspace.dependencies]
-rnote-compose = { version = "0.14.2", path = "crates/rnote-compose" }
-rnote-engine = { version = "0.14.2", path = "crates/rnote-engine" }
+vesper-compose = { version = "0.1.0", path = "crates/vesper-compose" }
+vesper-engine = { version = "0.1.0", path = "crates/vesper-engine" }
 
 adw = { version = "0.8.0", package = "libadwaita", features = ["v1_7"] }
 anyhow = "1.0"
@@ -57,7 +59,6 @@ approx = "0.5.1"
 base64 = "0.22.1"
 cairo-rs = { version = "0.21.1", features = ["v1_18", "png", "svg", "pdf"] }
 chrono = "0.4.41"
-clap = { version = "4.5", features = ["derive"] }
 flate2 = "1.1"
 futures = "0.3.31"
 geo = "0.32.0"
@@ -94,13 +95,8 @@ rand_distr = "0.6.0"
 rand_pcg = "0.10.1"
 rayon = "1.10"
 regex = "1.11"
-rodio = { version = "0.22.2", default-features = false, features = [
-    "playback",
-    "wav",
-] }
 rough_piet = "0.13.0"
 roughr = "0.12.0"
-roxmltree = "0.21.1"
 rstar = "0.12.2"
 semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -114,6 +110,7 @@ tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 unicode-segmentation = "1.12"
 usvg = "0.47.0"
 xmlwriter = "0.1.0"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 
 [profile.dev]
 debug = true

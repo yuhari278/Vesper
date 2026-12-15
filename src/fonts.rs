@@ -126,9 +126,9 @@ fn is_generic(family: &str) -> bool {
 }
 
 /// The font families the text boxes of a note use.
-pub fn used_in(engine: &rnote_engine::Engine) -> Vec<String> {
-    use rnote_engine::strokes::Stroke;
-    use rnote_engine::strokes::textstroke::TextAttribute;
+pub fn used_in(engine: &vesper_engine::Engine) -> Vec<String> {
+    use vesper_engine::strokes::Stroke;
+    use vesper_engine::strokes::textstroke::TextAttribute;
 
     let mut families = Vec::new();
     for stroke in engine.extract_document_content().strokes {
@@ -219,9 +219,9 @@ mod tests {
     /// was used before updating the numbers.
     #[test]
     fn text_layout_is_stable() {
-        use rnote_compose::shapes::Shapeable;
-        use rnote_engine::strokes::TextStroke;
-        use rnote_engine::strokes::textstroke::TextStyle;
+        use vesper_compose::shapes::Shapeable;
+        use vesper_engine::strokes::TextStroke;
+        use vesper_engine::strokes::textstroke::TextStyle;
 
         register_ours();
         let size = |family: &str, wrap: Option<f64>| {

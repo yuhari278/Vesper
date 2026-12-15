@@ -5,19 +5,19 @@
 #[cfg(test)]
 mod tests {
     use crate::testutil::draw_stroke;
-    use rnote_compose::Color;
-    use rnote_compose::builders::ShapeBuilderType;
-    use rnote_compose::penevent::PenEvent;
-    use rnote_compose::shapes::Shapeable;
-    use rnote_engine::Engine;
-    use rnote_engine::engine::EngineConfigShared;
-    use rnote_engine::pens::PenStyle;
-    use rnote_engine::strokes::Stroke;
     use std::time::Instant;
+    use vesper_compose::Color;
+    use vesper_compose::builders::ShapeBuilderType;
+    use vesper_compose::penevent::PenEvent;
+    use vesper_compose::shapes::Shapeable;
+    use vesper_engine::Engine;
+    use vesper_engine::engine::EngineConfigShared;
+    use vesper_engine::pens::PenStyle;
+    use vesper_engine::strokes::Stroke;
 
     fn engine_with(config: &EngineConfigShared, pen: PenStyle) -> Engine {
         let mut engine = Engine::default();
-        let _ = engine.install_config(config, None);
+        let _ = engine.install_config(config);
         let _ = engine.change_pen_style(pen);
         engine
     }

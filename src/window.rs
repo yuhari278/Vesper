@@ -17,10 +17,10 @@ use crate::settings::Settings;
 use crate::sidebar::Sidebar;
 use adw::prelude::*;
 use gtk4::{gio, glib};
-use rnote_engine::document::DocumentConfig;
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use vesper_engine::document::DocumentConfig;
 
 pub struct AppState {
     pub window: adw::ApplicationWindow,
@@ -50,6 +50,9 @@ pub struct AppState {
     pub warned_stamp: Cell<Option<crate::versions::FileStamp>>,
     /// Watches the note's file for such changes.
     pub file_monitor: RefCell<Option<gio::FileMonitor>>,
+    /// For a note imported from Rnote and not saved yet: where Save
+    /// suggests putting it (next to the `.rnote`, as `.vspr`).
+    pub import_name: RefCell<Option<PathBuf>>,
 }
 
 pub type State = Rc<AppState>;
@@ -127,6 +130,7 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     file_section.append(Some("Save"), Some("win.save"));
     file_section.append(Some("Save As…"), Some("win.save-as"));
     file_section.append(Some("Earlier Versions…"), Some("win.versions"));
+    file_section.append(Some("Import Rnote Note…"), Some("win.import-rnote"));
     menu.append_section(None, &file_section);
     let insert_section = gio::Menu::new();
     insert_section.append(Some("Import PDF or Picture…"), Some("win.import"));
@@ -240,6 +244,7 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
         disk_stamp: Cell::new(None),
         warned_stamp: Cell::new(None),
         file_monitor: RefCell::new(None),
+        import_name: RefCell::new(None),
     });
 
     // --- Actions (menu items, buttons and keyboard shortcuts) -------------
@@ -313,6 +318,9 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     });
     add_action(&state, "preferences", crate::preferences::show);
     add_action(&state, "versions", document::show_versions);
+    add_action(&state, "import-rnote", |s| {
+        document::spawn(s, document::import_rnote_dialog)
+    });
     undo.set_enabled(false); // nothing to undo yet
     redo.set_enabled(false);
 
@@ -474,6 +482,7 @@ pub fn update_title(state: &State) {
     let file = state.canvas.file();
     let name = file
         .as_deref()
+        .or(state.import_name.borrow().as_deref())
         .map(document::display_name)
         .unwrap_or_else(|| "Untitled".into());
     let folder = file

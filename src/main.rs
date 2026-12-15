@@ -18,6 +18,7 @@ mod document;
 mod fonts;
 mod highlighter;
 mod imexport;
+mod notefile;
 mod pagesettings;
 mod preferences;
 mod settings;
@@ -67,8 +68,8 @@ fn main() -> gtk4::glib::ExitCode {
     // Normally a second launch just activates the already-open app. In
     // development builds we always start a fresh copy, so `cargo run` shows
     // the newly built code even if an older Vesper window is still open.
-    // HANDLES_OPEN: `vesper note.rnote` (or a double-click in the file
-    // manager) opens that note.
+    // HANDLES_OPEN: `vesper note.vspr` (or a double-click in the file
+    // manager) opens that note; `vesper old.rnote` imports an Rnote note.
     let flags = if cfg!(debug_assertions) {
         gtk4::gio::ApplicationFlags::NON_UNIQUE | gtk4::gio::ApplicationFlags::HANDLES_OPEN
     } else {
@@ -149,20 +150,6 @@ pub fn data_dir() -> std::path::PathBuf {
         return dir;
     }
     std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data"))
-}
-
-/// Folder with the engine's own data (pen sounds, fonts): `data/engine` next
-/// to the program when installed, otherwise the vendored crate's `data/`.
-pub fn engine_data_dir() -> std::path::PathBuf {
-    let installed = data_dir().join("engine");
-    if installed.is_dir() {
-        installed
-    } else {
-        std::path::PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/crates/rnote-engine/data"
-        ))
-    }
 }
 
 /// Developer tool (debug builds only): `VESPER_SCREENSHOT=out.png cargo run`

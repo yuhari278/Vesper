@@ -14,16 +14,16 @@
 use super::InkCanvas;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use gtk4::{Native, gdk, glib, graphene, prelude::*};
-use rnote_compose::penevent::{KeyboardKey, ModifierKey, PenEvent, PenState, ShortcutKey};
-use rnote_compose::penpath::Element;
-use rnote_engine::WidgetFlags;
-use rnote_engine::ext::{EventPropagationExt, GraphenePointExt};
-use rnote_engine::pens::PenMode;
-use rnote_engine::pens::penholder::BacklogPolicy;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use vesper_compose::penevent::{KeyboardKey, ModifierKey, PenEvent, PenState, ShortcutKey};
+use vesper_compose::penpath::Element;
+use vesper_engine::WidgetFlags;
+use vesper_engine::ext::{EventPropagationExt, GraphenePointExt};
+use vesper_engine::pens::PenMode;
+use vesper_engine::pens::penholder::BacklogPolicy;
 
 /// How many pixels one mouse-wheel "notch" scrolls.
 const WHEEL_SCROLL_STEP: f64 = 60.0;

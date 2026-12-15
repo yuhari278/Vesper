@@ -52,8 +52,15 @@ impl NoteList {
                 .use_markup(false) // file names may contain "&" or "<"
                 .activatable(true)
                 .build();
+            let mut subtitle = Vec::new();
             if show_folder && let Some(folder) = path.parent().and_then(Path::file_name) {
-                row.set_subtitle(&folder.to_string_lossy());
+                subtitle.push(folder.to_string_lossy().into_owned());
+            }
+            if crate::notefile::is_rnote(path) {
+                subtitle.push("Rnote note: opens as a copy".into());
+            }
+            if !subtitle.is_empty() {
+                row.set_subtitle(&subtitle.join(" · "));
             }
             if current == Some(path.as_path()) {
                 row.add_suffix(&gtk4::Image::from_icon_name("document-edit-symbolic"));
@@ -204,14 +211,28 @@ fn section_title(text: &str) -> gtk4::Label {
         .build()
 }
 
-/// The `.rnote` files directly inside `dir`, sorted by name.
+/// The notes directly inside `dir`, sorted by name: Vesper notes, and
+/// Rnote notes (to import) unless there is a Vesper note of the same name.
 fn notes_in(dir: &Path) -> Vec<PathBuf> {
-    let mut notes: Vec<PathBuf> = std::fs::read_dir(dir)
+    let is_vspr = |p: &Path| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(crate::notefile::EXTENSION))
+    };
+    let files: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
-        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "rnote"))
+        .filter(|p| p.is_file())
+        .collect();
+    let mut notes: Vec<PathBuf> = files
+        .iter()
+        .filter(|p| {
+            is_vspr(p)
+                || (crate::notefile::is_rnote(p)
+                    && !files.contains(&p.with_extension(crate::notefile::EXTENSION)))
+        })
+        .cloned()
         .collect();
     notes.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     notes
@@ -222,16 +243,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_only_rnote_files_sorted() {
+    fn lists_only_notes_sorted() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["b.rnote", "A.rnote", "c.txt", ".goutputstream-X"] {
+        let files = [
+            "b.vspr",
+            "A.vspr",
+            "c.txt",
+            ".goutputstream-X",
+            "Old.rnote",
+            // Imported already: only the Vesper note is shown.
+            "b.rnote",
+        ];
+        for name in files {
             std::fs::write(dir.path().join(name), "").unwrap();
         }
-        std::fs::create_dir(dir.path().join("folder.rnote")).unwrap();
+        std::fs::create_dir(dir.path().join("folder.vspr")).unwrap();
         let names: Vec<_> = notes_in(dir.path())
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["A.rnote", "b.rnote"]);
+        assert_eq!(names, ["A.vspr", "b.vspr", "Old.rnote"]);
     }
 }

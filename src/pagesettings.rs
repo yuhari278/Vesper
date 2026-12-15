@@ -7,12 +7,12 @@
 
 use adw::prelude::*;
 use gtk4::glib;
-use rnote_compose::Color;
-use rnote_engine::document::background::PatternStyle;
-use rnote_engine::document::format::{MeasureUnit, Orientation, PredefinedFormat};
-use rnote_engine::document::{DocumentConfig, Layout};
 use std::cell::Cell;
 use std::rc::Rc;
+use vesper_compose::Color;
+use vesper_engine::document::background::PatternStyle;
+use vesper_engine::document::format::{MeasureUnit, Orientation, PredefinedFormat};
+use vesper_engine::document::{DocumentConfig, Layout};
 
 const LAYOUTS: [(Layout, &str); 3] = [
     (Layout::ContinuousVertical, "Pages, added as you write"),

@@ -1,10 +1,10 @@
 //! App settings that survive restarts, stored as JSON in
 //! `~/.config/vesper/settings.json` (Linux) or `%LOCALAPPDATA%\vesper\` (Windows).
 
-use rnote_engine::document::DocumentConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use vesper_engine::document::DocumentConfig;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)] // missing fields (e.g. from older versions) get default values
@@ -111,7 +111,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rnote_engine::document::Layout;
+    use vesper_engine::document::Layout;
 
     #[test]
     fn save_and_load_roundtrip() {
@@ -122,7 +122,7 @@ mod tests {
             notes_folder: Some("/home/me/Notes".into()),
             ..Default::default()
         };
-        settings.add_recent(Path::new("/a.rnote"));
+        settings.add_recent(Path::new("/a.vspr"));
         settings.new_document.layout = Layout::FixedSize;
         settings.save_to(&path).unwrap();
 
@@ -161,16 +161,16 @@ mod tests {
     fn recent_list_is_deduplicated_and_limited() {
         let mut settings = Settings::default();
         for i in 0..15 {
-            settings.add_recent(Path::new(&format!("/{i}.rnote")));
+            settings.add_recent(Path::new(&format!("/{i}.vspr")));
         }
-        settings.add_recent(Path::new("/7.rnote"));
+        settings.add_recent(Path::new("/7.vspr"));
         assert_eq!(settings.recent_files.len(), Settings::MAX_RECENT);
-        assert_eq!(settings.recent_files[0], Path::new("/7.rnote"));
+        assert_eq!(settings.recent_files[0], Path::new("/7.vspr"));
         assert_eq!(
             settings
                 .recent_files
                 .iter()
-                .filter(|f| f.ends_with("7.rnote"))
+                .filter(|f| f.ends_with("7.vspr"))
                 .count(),
             1
         );

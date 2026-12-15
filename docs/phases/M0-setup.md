@@ -15,15 +15,15 @@ Create an empty Rust project that can use Rnote's drawing engine and compile on 
    - `libxml2-dev` turned up missing during the first build. `librsvg`, which the engine uses to draw SVG, needs it.
    - `libpoppler-glib-dev` isn't used yet. It's for M4b (reading PDF text for the highlighter).
 2. **Created a git repository** (`git init`, branch `master`). Nothing is committed yet.
-3. **Vendored (copied) Rnote's engine.** `crates/rnote-engine` and `crates/rnote-compose` come from Rnote **v0.14.2**, the latest release. They're copies rather than downloads, so we can change them, which the OneNote highlighter in M4b requires.
+3. **Vendored (copied) Rnote's engine.** `crates/vesper-engine` and `crates/vesper-compose` come from Rnote **v0.14.2**, the latest release. They're copies rather than downloads, so we can change them, which the OneNote highlighter in M4b requires.
 4. **Created a cargo workspace**, so one project builds our app and the two engine crates together.
 
 ## Files added
 | File | What it is |
 |---|---|
 | `Cargo.toml` | The workspace and our `vesper` package. Engine dependency versions are copied from Rnote's own `Cargo.toml`, so the engine builds with exactly the library versions it was tested with. |
-| `crates/rnote-engine/`, `crates/rnote-compose/` | The vendored engine (GPL-3.0). Its `meson.build` files were removed because we build with plain `cargo`. |
-| `crates/UPSTREAM.md` | Records which Rnote version we copied and **every change we make to it**, so upgrading later is a planned merge rather than a surprise. |
+| `crates/vesper-engine/`, `crates/vesper-compose/` | The vendored engine (GPL-3.0). Its `meson.build` files were removed because we build with plain `cargo`. |
+| `crates/ENGINE.md` | Records which Rnote version we copied and **every change we make to it**, so upgrading later is a planned merge rather than a surprise. |
 | `LICENSE` | GPL-3.0, required because the engine is GPL. |
 | `.gitignore` | Ignores `target/`, the build output folder. |
 

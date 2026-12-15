@@ -41,7 +41,6 @@ mkdir -p "$DIST/bin" "$DIST/lib" "$DIST/share/glib-2.0" "$DIST/share/icons" "$DI
 cp "$SRC/target/release/vesper.exe" "$DIST/bin/"
 mkdir -p "$DIST/bin/data"
 cp -r "$SRC/data/icons" "$SRC/data/fonts" "$DIST/bin/data/"
-cp -r "$SRC/crates/rnote-engine/data" "$DIST/bin/data/engine"
 
 # Picture loaders (GTK draws SVG icons with them).
 cp -r "$PREFIX/lib/gdk-pixbuf-2.0" "$DIST/lib/"

@@ -14,5 +14,7 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | M6 | [Your customizations: remembered tools, pen settings, Preferences, shortcuts](M6-customizations.md) | ✅ Done (self-tested) |
 | M7 | [Windows build, installers, Rnote text that lines up](M7-packaging.md) | ✅ Linux done · ⚠️ Windows untested |
 | U1 | [Protect your notes: earlier versions, changes from another computer](U1-note-protection.md) | ✅ Done (self-tested) |
+| U2 | [Vesper's own engine (renamed, trimmed)](U2-own-engine.md) | ✅ Done (self-tested) |
+| U3 | [Vesper's own note format `.vspr`, Import Rnote Note](U3-vspr-format.md) | ✅ Done (self-tested) |
 
-Changes to the vendored Rnote engine are always also listed in [`crates/UPSTREAM.md`](../../crates/UPSTREAM.md).
+Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).

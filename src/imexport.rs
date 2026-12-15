@@ -16,16 +16,16 @@ use crate::window::State;
 use adw::prelude::*;
 use anyhow::Context;
 use gtk4::{gdk, gio, glib};
-use rnote_compose::ext::Vector2Ext;
-use rnote_engine::engine::StrokeContent;
-use rnote_engine::engine::export::{
+use std::path::{Path, PathBuf};
+use vesper_compose::ext::Vector2Ext;
+use vesper_engine::engine::StrokeContent;
+use vesper_engine::engine::export::{
     DocExportFormat, DocExportPrefs, DocPagesExportFormat, DocPagesExportPrefs,
     SelectionExportFormat, SelectionExportPrefs,
 };
-use rnote_engine::engine::import::{PdfImportPageSpacing, PdfImportPagesType};
-use rnote_engine::strokes::resize::ImageSizeOption;
-use rnote_engine::strokes::{Resize, Stroke};
-use std::path::{Path, PathBuf};
+use vesper_engine::engine::import::{PdfImportPageSpacing, PdfImportPagesType};
+use vesper_engine::strokes::resize::ImageSizeOption;
+use vesper_engine::strokes::{Resize, Stroke};
 
 /// Picture file types that can be inserted (besides SVG).
 const PICTURE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
@@ -42,7 +42,8 @@ enum Kind {
 fn kind_of(path: &Path) -> Option<Kind> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     match ext.as_str() {
-        "rnote" => Some(Kind::Note),
+        // Opened (a Vesper note) or imported as a new note (Rnote).
+        "vspr" | "rnote" => Some(Kind::Note),
         "pdf" => Some(Kind::Pdf),
         "svg" => Some(Kind::Svg),
         e if PICTURE_EXTENSIONS.contains(&e) => Some(Kind::Picture),
@@ -77,7 +78,8 @@ pub async fn import_dialog(state: State) {
 }
 
 /// Import the file at `path`. `at` is a point on the canvas (in screen
-/// pixels) for pictures, e.g. where it was dropped. A `.rnote` file is opened.
+/// pixels) for pictures, e.g. where it was dropped. A note is opened (a
+/// `.vspr`) or imported (an Rnote `.rnote`).
 pub async fn import_file(state: &State, path: PathBuf, at: Option<na::Vector2<f64>>) {
     let result = async {
         let kind = kind_of(&path).context("this kind of file can't be imported")?;
@@ -141,7 +143,7 @@ async fn import_pdf(state: &State, bytes: Vec<u8>) -> anyhow::Result<()> {
 
 /// Where PDF pages go: `(true, top-left)` for an empty note, otherwise
 /// `(false, start of the first page after the last page with content)`.
-fn pdf_placement(engine: &rnote_engine::Engine) -> (bool, na::Vector2<f64>) {
+fn pdf_placement(engine: &vesper_engine::Engine) -> (bool, na::Vector2<f64>) {
     let content = engine.extract_document_content();
     if content.strokes.is_empty() {
         return (true, na::vector![engine.document.x, engine.document.y]);
@@ -380,7 +382,7 @@ pub async fn export_pages(state: State) {
         let pages = receiver.await??;
         let count = pages.len();
         for (i, bytes) in pages.into_iter().enumerate() {
-            let file = rnote_engine::utils::doc_pages_files_names(name.clone(), i + 1) + ".png";
+            let file = vesper_engine::utils::doc_pages_files_names(name.clone(), i + 1) + ".png";
             write_file(&folder.join(file), bytes).await?;
         }
         Ok(count)
@@ -463,6 +465,7 @@ mod tests {
         assert_eq!(kind_of(Path::new("a/Tutorial.PDF")), Some(Kind::Pdf));
         assert_eq!(kind_of(Path::new("photo.jpeg")), Some(Kind::Picture));
         assert_eq!(kind_of(Path::new("logo.svg")), Some(Kind::Svg));
+        assert_eq!(kind_of(Path::new("note.vspr")), Some(Kind::Note));
         assert_eq!(kind_of(Path::new("note.rnote")), Some(Kind::Note));
         assert_eq!(kind_of(Path::new("notes.txt")), None);
         assert_eq!(kind_of(Path::new("no-extension")), None);
@@ -474,10 +477,10 @@ mod tests {
 mod engine_tests {
     use super::pdf_placement;
     use crate::testutil::{block_on, draw_stroke, tiny_pdf};
-    use rnote_engine::Engine;
-    use rnote_engine::document::Layout;
-    use rnote_engine::engine::EngineConfigShared;
-    use rnote_engine::engine::export::{DocPagesExportFormat, DocPagesExportPrefs};
+    use vesper_engine::Engine;
+    use vesper_engine::document::Layout;
+    use vesper_engine::engine::EngineConfigShared;
+    use vesper_engine::engine::export::{DocPagesExportFormat, DocPagesExportPrefs};
 
     /// Import a 3-page PDF into an empty note like `import_pdf` does: the
     /// note becomes 3 fixed A4-shaped pages; exporting gives a PDF and 3 PNGs.
@@ -492,7 +495,7 @@ mod engine_tests {
             prefs.adjust_document = true;
         }
         let mut engine = Engine::default();
-        let _ = engine.install_config(&config, None);
+        let _ = engine.install_config(&config);
         let receiver =
             engine.generate_pdf_pages_from_bytes(tiny_pdf(3), na::vector![0.0, 0.0], None, None);
         let pages = block_on(receiver).unwrap().unwrap();

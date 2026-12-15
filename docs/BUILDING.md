@@ -4,7 +4,7 @@
 
 One-time setup:
 ```bash
-sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # if Rust is missing
 ```
 
@@ -28,7 +28,7 @@ Uninstall with `packaging/linux/install.sh --remove`. `PREFIX=/other/dir` instal
    packaging/windows/build.sh
    ```
    The script installs Rust, GTK 4 and libadwaita (MSYS2 packages), builds Vesper, and collects everything into `dist/vesper/`. Start `dist\vesper\bin\vesper.exe`. The folder can be copied to any Windows PC.
-4. Optional installer: install Inno Setup 6, open `packaging/windows/vesper.iss`, press **Compile**. You get `dist/vesper-0.1.0-setup.exe`. It installs for your user only, adds a Start-menu entry, and can open `.rnote` files with Vesper.
+4. Optional installer: install Inno Setup 6, open `packaging/windows/vesper.iss`, press **Compile**. You get `dist/vesper-0.1.0-setup.exe`. It installs for your user only, adds a Start-menu entry, and opens `.vspr` notes with Vesper (opening `.rnote` files too is an option).
 
 Text looks the same as on Linux: on Windows Vesper also uses fontconfig and the fonts in `data/fonts` (see `src/fonts.rs`).
 
@@ -36,4 +36,4 @@ Text looks the same as on Linux: on Windows Vesper also uses fontconfig and the 
 - Linux: `~/.config/vesper/settings.json`
 - Windows: `%LOCALAPPDATA%\vesper\settings.json`
 
-Your notes are ordinary `.rnote` files, wherever you save them.
+Your notes are `.vspr` files (a zip, described in [vspr-format.md](vspr-format.md)), wherever you save them. Rnote notes can be brought in with **Menu → Import Rnote Note…**.

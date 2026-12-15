@@ -5,7 +5,7 @@
 //! (autosave runs every 30 s, so every save would be too many). The newest
 //! `KEEP` copies per note are kept, in Vesper's own data folder, not next to
 //! the note, so they are neither synced nor in the way:
-//! `~/.local/share/vesper/versions/<note name>-<id>/<time>.rnote`
+//! `~/.local/share/vesper/versions/<note name>-<id>/<time>.vspr`
 //! (Windows: `%LOCALAPPDATA%\vesper\versions\…`). `<time>` is when that
 //! version was saved (milliseconds since 1970).
 //!
@@ -97,7 +97,7 @@ pub fn list(root: &Path, note: &Path) -> Vec<Version> {
             let file = entry.path();
             let stem = file.file_stem()?.to_str()?;
             let saved = UNIX_EPOCH + Duration::from_millis(stem.parse().ok()?);
-            (file.extension()? == "rnote").then_some(Version { file, saved })
+            (file.extension()? == "vspr").then_some(Version { file, saved })
         })
         .collect();
     versions.sort_by_key(|v| std::cmp::Reverse(v.saved));
@@ -125,9 +125,9 @@ pub fn keep(root: &Path, note: &Path, force: bool) -> std::io::Result<bool> {
     std::fs::create_dir_all(&dir)?;
     // Write under a temporary name first: a half-copied file must never
     // look like a version.
-    let tmp = dir.join(format!("{saved}.rnote.part"));
+    let tmp = dir.join(format!("{saved}.vspr.part"));
     std::fs::copy(note, &tmp)?;
-    std::fs::rename(&tmp, dir.join(format!("{saved}.rnote")))?;
+    std::fs::rename(&tmp, dir.join(format!("{saved}.vspr")))?;
     // A note of where these versions came from, for finding them by hand.
     let _ = std::fs::write(dir.join("note-path.txt"), note.to_string_lossy().as_bytes());
 
@@ -148,12 +148,12 @@ pub fn keep_bytes(
 ) -> std::io::Result<()> {
     let saved = millis(saved);
     let dir = folder(root, note);
-    let file = dir.join(format!("{saved}.rnote"));
+    let file = dir.join(format!("{saved}.vspr"));
     if file.exists() {
         return Ok(());
     }
     std::fs::create_dir_all(&dir)?;
-    let tmp = dir.join(format!("{saved}.rnote.part"));
+    let tmp = dir.join(format!("{saved}.vspr.part"));
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, file)?;
     for old in list(root, note).iter().skip(KEEP) {
@@ -163,7 +163,7 @@ pub fn keep_bytes(
 }
 
 /// Where to save your changes when the note was changed elsewhere:
-/// "Name (my changes 2026-12-16 14-30).rnote" next to it, never an
+/// "Name (my changes 2026-12-16 14-30).vspr" next to it, never an
 /// existing file.
 pub fn conflict_copy(note: &Path, when: &str) -> PathBuf {
     let dir = note.parent().unwrap_or(Path::new("."));
@@ -178,7 +178,7 @@ pub fn conflict_copy(note: &Path, when: &str) -> PathBuf {
             } else {
                 format!(" {n}")
             };
-            dir.join(format!("{name} (my changes {when}{suffix}).rnote"))
+            dir.join(format!("{name} (my changes {when}{suffix}).vspr"))
         })
         .find(|path| !path.exists())
         .expect("some name is free")
@@ -205,7 +205,7 @@ mod tests {
     fn versions_are_kept_every_ten_minutes_newest_first() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("versions");
-        let note = dir.path().join("Chem.rnote");
+        let note = dir.path().join("Chem.vspr");
         assert!(!keep(&root, &note, false).unwrap(), "no file yet");
 
         save_note(&note, "first", 0);
@@ -232,7 +232,7 @@ mod tests {
     fn only_the_newest_versions_are_kept() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("versions");
-        let note = dir.path().join("Long.rnote");
+        let note = dir.path().join("Long.vspr");
         for i in 0..(KEEP as u64 + 5) {
             save_note(&note, &format!("v{i}"), i * 20);
             assert!(keep(&root, &note, false).unwrap());
@@ -249,7 +249,7 @@ mod tests {
         let root = dir.path().join("versions");
         std::fs::create_dir_all(dir.path().join("a")).unwrap();
         std::fs::create_dir_all(dir.path().join("b")).unwrap();
-        let (a, b) = (dir.path().join("a/N.rnote"), dir.path().join("b/N.rnote"));
+        let (a, b) = (dir.path().join("a/N.vspr"), dir.path().join("b/N.vspr"));
         save_note(&a, "a", 0);
         save_note(&b, "b", 0);
         keep(&root, &a, false).unwrap();
@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn stamps_notice_a_replaced_file() {
         let dir = tempfile::tempdir().unwrap();
-        let note = dir.path().join("Sync.rnote");
+        let note = dir.path().join("Sync.vspr");
         assert_eq!(FileStamp::of(&note), None);
         save_note(&note, "mine", 0);
         let known = FileStamp::of(&note);
@@ -278,17 +278,17 @@ mod tests {
     #[test]
     fn conflict_copies_never_replace_a_file() {
         let dir = tempfile::tempdir().unwrap();
-        let note = dir.path().join("Chem.rnote");
+        let note = dir.path().join("Chem.vspr");
         let first = conflict_copy(&note, "2026-12-16 14-30");
         assert_eq!(
             first.file_name().unwrap(),
-            "Chem (my changes 2026-12-16 14-30).rnote"
+            "Chem (my changes 2026-12-16 14-30).vspr"
         );
         std::fs::write(&first, "x").unwrap();
         let second = conflict_copy(&note, "2026-12-16 14-30");
         assert_eq!(
             second.file_name().unwrap(),
-            "Chem (my changes 2026-12-16 14-30 2).rnote"
+            "Chem (my changes 2026-12-16 14-30 2).vspr"
         );
     }
 }

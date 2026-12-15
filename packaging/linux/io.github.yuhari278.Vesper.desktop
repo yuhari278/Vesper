@@ -8,6 +8,6 @@ Icon=io.github.yuhari278.Vesper
 Terminal=false
 Categories=Office;Education;Graphics;
 Keywords=note;pen;stylus;handwriting;pdf;annotate;highlighter;rnote;
-MimeType=application/x-rnote;
+MimeType=application/x-vesper-note;application/x-rnote;
 StartupNotify=true
 StartupWMClass=io.github.yuhari278.Vesper

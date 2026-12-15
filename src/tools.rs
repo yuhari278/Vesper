@@ -9,18 +9,18 @@
 use crate::canvas::InkCanvas;
 use adw::prelude::*;
 use gtk4::{gdk, glib};
-use rnote_compose::Color;
-use rnote_compose::builders::{PenPathBuilderType, ShapeBuilderType};
-use rnote_compose::style::PressureCurve;
-use rnote_engine::pens::PenStyle;
-use rnote_engine::pens::pensconfig::brushconfig::BrushStyle;
-use rnote_engine::pens::pensconfig::eraserconfig::EraserStyle;
-use rnote_engine::pens::pensconfig::selectorconfig::SelectorStyle;
-use rnote_engine::pens::pensconfig::shaperconfig::ShaperStyle;
-use rnote_engine::strokes::textstroke::{FontStyle, TextAttribute, TextStyle};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use vesper_compose::Color;
+use vesper_compose::builders::{PenPathBuilderType, ShapeBuilderType};
+use vesper_compose::style::PressureCurve;
+use vesper_engine::pens::PenStyle;
+use vesper_engine::pens::pensconfig::brushconfig::BrushStyle;
+use vesper_engine::pens::pensconfig::eraserconfig::EraserStyle;
+use vesper_engine::pens::pensconfig::selectorconfig::SelectorStyle;
+use vesper_engine::pens::pensconfig::shaperconfig::ShaperStyle;
+use vesper_engine::strokes::textstroke::{FontStyle, TextAttribute, TextStyle};
 
 /// The tools in our tool bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

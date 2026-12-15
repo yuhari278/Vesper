@@ -34,14 +34,20 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\bin\vesper.exe"; IconFilename
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "openrnote"; Description: "Open .rnote notes with Vesper"
+Name: "openrnote"; Description: "Import .rnote notes (Rnote) when opened"; Flags: unchecked
 
 [Registry]
-; .rnote files open in Vesper (if chosen).
-Root: HKCU; Subkey: "Software\Classes\.rnote"; ValueType: string; ValueData: "vesper.note"; Flags: uninsdeletevalue; Tasks: openrnote
-Root: HKCU; Subkey: "Software\Classes\vesper.note"; ValueType: string; ValueData: "Vesper note"; Flags: uninsdeletekey; Tasks: openrnote
-Root: HKCU; Subkey: "Software\Classes\vesper.note\DefaultIcon"; ValueType: string; ValueData: "{app}\vesper.ico"; Tasks: openrnote
-Root: HKCU; Subkey: "Software\Classes\vesper.note\shell\open\command"; ValueType: string; ValueData: """{app}\bin\vesper.exe"" ""%1"""; Tasks: openrnote
+; Vesper notes (.vspr) open in Vesper.
+Root: HKCU; Subkey: "Software\Classes\.vspr"; ValueType: string; ValueData: "vesper.note"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.vspr"; ValueType: string; ValueName: "Content Type"; ValueData: "application/x-vesper-note"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\vesper.note"; ValueType: string; ValueData: "Vesper note"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\vesper.note\DefaultIcon"; ValueType: string; ValueData: "{app}\vesper.ico"
+Root: HKCU; Subkey: "Software\Classes\vesper.note\shell\open\command"; ValueType: string; ValueData: """{app}\bin\vesper.exe"" ""%1"""
+; .rnote files (Rnote) are imported by Vesper (if chosen).
+Root: HKCU; Subkey: "Software\Classes\.rnote"; ValueType: string; ValueData: "vesper.rnote"; Flags: uninsdeletevalue; Tasks: openrnote
+Root: HKCU; Subkey: "Software\Classes\vesper.rnote"; ValueType: string; ValueData: "Rnote note"; Flags: uninsdeletekey; Tasks: openrnote
+Root: HKCU; Subkey: "Software\Classes\vesper.rnote\DefaultIcon"; ValueType: string; ValueData: "{app}\vesper.ico"; Tasks: openrnote
+Root: HKCU; Subkey: "Software\Classes\vesper.rnote\shell\open\command"; ValueType: string; ValueData: """{app}\bin\vesper.exe"" ""%1"""; Tasks: openrnote
 
 [Run]
 Filename: "{app}\bin\vesper.exe"; Description: "Start Vesper"; Flags: nowait postinstall skipifsilent

@@ -1,9 +1,9 @@
 //! Helpers shared by tests (only compiled for `cargo test`).
 
-use rnote_compose::penevent::{ModifierKey, PenEvent};
-use rnote_compose::penpath::Element;
-use rnote_engine::Engine;
 use std::time::{Duration, Instant};
+use vesper_compose::penevent::{ModifierKey, PenEvent};
+use vesper_compose::penpath::Element;
+use vesper_engine::Engine;
 
 /// A small but valid PDF with `pages` A4 pages, each with a few text lines.
 pub fn tiny_pdf(pages: usize) -> Vec<u8> {
@@ -127,14 +127,24 @@ pub fn run_until(done: impl Fn() -> bool) -> bool {
     done()
 }
 
-/// `.rnote` bytes of a note with `strokes` short strokes.
-pub fn note_bytes(strokes: usize) -> Vec<u8> {
+/// A note with `strokes` short strokes.
+fn note_with_strokes(strokes: usize) -> Engine {
     let mut engine = Engine::default();
     for i in 0..strokes {
         let y = 100.0 + 40.0 * i as f64;
         draw_stroke(&mut engine, &[(100.0, y), (200.0, y), (300.0, y)]);
     }
-    block_on(engine.save_as_rnote_bytes("test.rnote".into()))
+    engine
+}
+
+/// `.vspr` bytes of a note with `strokes` short strokes.
+pub fn note_bytes(strokes: usize) -> Vec<u8> {
+    crate::notefile::to_bytes(&note_with_strokes(strokes).take_snapshot()).unwrap()
+}
+
+/// `.rnote` (Rnote) bytes of a note with `strokes` short strokes.
+pub fn rnote_bytes(strokes: usize) -> Vec<u8> {
+    block_on(note_with_strokes(strokes).save_as_rnote_bytes("test.rnote".into()))
         .unwrap()
         .unwrap()
 }

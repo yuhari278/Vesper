@@ -1,4 +1,5 @@
-//! Opening, saving and creating notes (`.rnote` files).
+//! Opening, saving and creating notes (`.vspr` files, see `notefile`), and
+//! importing notes from Rnote (`.rnote`).
 //!
 //! Most functions here are `async`: file dialogs, reading/writing files and
 //! (de)compressing notes take time, and `await` lets the window stay
@@ -13,17 +14,16 @@
 //! version is saved as a copy next to it instead. Before a save replaces a
 //! file, its old content is kept as an earlier version.
 
+use crate::notefile;
 use crate::versions::{self, FileStamp};
 use crate::window::State;
 use adw::prelude::*;
-use anyhow::Context;
 use gtk4::{gio, glib};
-use rnote_engine::document::DocumentConfig;
-use rnote_engine::engine::EngineSnapshot;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
+use vesper_engine::document::DocumentConfig;
 
 /// Run an async document action without blocking the window.
 pub fn spawn(state: &State, action: impl AsyncFnOnce(State) + 'static) {
@@ -31,10 +31,10 @@ pub fn spawn(state: &State, action: impl AsyncFnOnce(State) + 'static) {
     glib::spawn_future_local(async move { action(state).await });
 }
 
-fn rnote_filter() -> gio::ListStore {
+fn note_filter() -> gio::ListStore {
     let filter = gtk4::FileFilter::new();
-    filter.set_name(Some("Notes (.rnote)"));
-    filter.add_pattern("*.rnote");
+    filter.set_name(Some("Vesper notes (.vspr)"));
+    filter.add_suffix(notefile::EXTENSION);
     let filters = gio::ListStore::new::<gtk4::FileFilter>();
     filters.append(&filter);
     filters
@@ -92,9 +92,13 @@ pub async fn save(state: State) -> bool {
 pub async fn save_as(state: State) -> bool {
     let dialog = gtk4::FileDialog::builder()
         .title("Save Note")
-        .filters(&rnote_filter())
+        .filters(&note_filter())
         .build();
-    let current = state.canvas.file();
+    // The note's own name, or for an imported note the Rnote note's name.
+    let current = state
+        .canvas
+        .file()
+        .or_else(|| state.import_name.borrow().clone());
     if let Some(folder) = default_folder(&state) {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
@@ -102,7 +106,7 @@ pub async fn save_as(state: State) -> bool {
         .as_deref()
         .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Untitled.rnote".into());
+        .unwrap_or_else(|| format!("Untitled.{}", notefile::EXTENSION));
     dialog.set_initial_name(Some(&name));
 
     let Ok(file) = dialog.save_future(Some(&state.window)).await else {
@@ -112,8 +116,11 @@ pub async fn save_as(state: State) -> bool {
         toast(&state, "Can only save to local folders");
         return false;
     };
-    if path.extension().is_none_or(|ext| ext != "rnote") {
-        path.set_extension("rnote");
+    if path
+        .extension()
+        .is_none_or(|ext| ext != notefile::EXTENSION)
+    {
+        path.set_extension(notefile::EXTENSION);
     }
     save_to(&state, &path).await
 }
@@ -154,6 +161,7 @@ pub async fn save_to(state: &State, path: &Path) -> bool {
             state.disk_stamp.set(FileStamp::of(&target));
             let new_file = state.canvas.file().as_deref() != Some(target.as_path());
             state.canvas.set_file(Some(&target));
+            state.import_name.replace(None);
             if new_file {
                 watch_file(state);
             }
@@ -186,15 +194,13 @@ pub async fn save_to(state: &State, path: &Path) -> bool {
 }
 
 async fn write_note(state: &State, path: &Path) -> anyhow::Result<()> {
-    // The engine copies the note right here, then compresses it on a
-    // background thread. So "unsaved changes" is cleared now: anything you
-    // write while the file is being written sets it again.
-    let receiver = state
-        .canvas
-        .engine_ref()
-        .save_as_rnote_bytes(file_name(path));
+    // The note is copied right here (quick: the strokes are shared, not
+    // duplicated), then turned into a file on a background thread. So
+    // "unsaved changes" is cleared now: anything you write while the file
+    // is being written sets it again.
+    let snapshot = state.canvas.engine_ref().take_snapshot();
     state.canvas.set_modified(false);
-    let bytes = receiver.await??;
+    let bytes = notefile::encode(snapshot).await?;
     write_file(path, bytes).await
 }
 
@@ -221,6 +227,13 @@ pub fn default_folder(state: &State) -> Option<PathBuf> {
         .as_deref()
         .and_then(Path::parent)
         .map(Path::to_path_buf)
+        .or_else(|| {
+            let imported = state.import_name.borrow();
+            imported
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        })
         .or_else(|| state.settings.borrow().notes_folder.clone())
 }
 
@@ -228,7 +241,7 @@ pub fn default_folder(state: &State) -> Option<PathBuf> {
 pub async fn open_dialog(state: State) {
     let dialog = gtk4::FileDialog::builder()
         .title("Open Note")
-        .filters(&rnote_filter())
+        .filters(&note_filter())
         .build();
     if let Some(folder) = state.settings.borrow().notes_folder.clone() {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
@@ -244,8 +257,12 @@ pub async fn open_dialog(state: State) {
 }
 
 /// Open the note at `path` (after making sure the current one is saved).
-/// Returns `true` if the note is open afterwards.
+/// Returns `true` if the note is open afterwards. An Rnote note is
+/// imported instead (it opens as a new, unsaved Vesper note).
 pub async fn open(state: State, path: PathBuf) -> bool {
+    if notefile::is_rnote(&path) {
+        return import_rnote(state, path).await;
+    }
     if state.canvas.file().as_deref() == Some(path.as_path()) {
         return true; // already open
     }
@@ -257,7 +274,8 @@ pub async fn open(state: State, path: PathBuf) -> bool {
     let stamp = FileStamp::of(&path);
     match read_note(&path).await {
         Ok(snapshot) => {
-            state.canvas.load_snapshot(snapshot, &path, false);
+            state.canvas.load_snapshot(snapshot, Some(&path), false);
+            state.import_name.replace(None);
             state.disk_stamp.set(stamp);
             watch_file(&state);
             remember_recent(&state, &path);
@@ -378,11 +396,8 @@ async fn file_changed(state: State, path: PathBuf) {
     }
     // What you see is the version that was just replaced: keep it first.
     if let Some(old) = state.disk_stamp.get() {
-        let receiver = state
-            .canvas
-            .engine_ref()
-            .save_as_rnote_bytes(file_name(&path));
-        if let Ok(Ok(bytes)) = receiver.await
+        let snapshot = state.canvas.engine_ref().take_snapshot();
+        if let Ok(bytes) = notefile::encode(snapshot).await
             && let Err(e) = versions::keep_bytes(&versions::root(), &path, old.modified(), &bytes)
         {
             tracing::warn!(
@@ -397,7 +412,7 @@ async fn file_changed(state: State, path: PathBuf) {
     if state.canvas.is_modified() || state.canvas.file().as_deref() != Some(path.as_path()) {
         return; // you wrote or switched notes meanwhile
     }
-    state.canvas.load_snapshot(snapshot, &path, true);
+    state.canvas.load_snapshot(snapshot, Some(&path), true);
     state.disk_stamp.set(Some(stamp));
     crate::window::update_title(&state);
     toast(
@@ -516,7 +531,7 @@ async fn restore(state: State, note: PathBuf, version: PathBuf, when: String) {
     }
     match read_note(&version).await {
         Ok(snapshot) if is_open(&state) => {
-            state.canvas.load_snapshot(snapshot, &note, true);
+            state.canvas.load_snapshot(snapshot, Some(&note), true);
             state.canvas.set_modified(true);
             if save_to(&state, &note).await {
                 toast(
@@ -530,12 +545,6 @@ async fn restore(state: State, note: PathBuf, version: PathBuf, when: String) {
         Ok(_) => {}
         Err(e) => toast(&state, &format!("Restoring failed: {e}")),
     }
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 /// Text in a font this computer lacks is drawn with another font, so it
@@ -553,11 +562,87 @@ fn warn_missing_fonts(state: &State) {
     }
 }
 
-async fn read_note(path: &Path) -> anyhow::Result<EngineSnapshot> {
+async fn read_note(path: &Path) -> anyhow::Result<vesper_engine::engine::EngineSnapshot> {
     let (bytes, _etag) = gio::File::for_path(path).load_contents_future().await?;
-    EngineSnapshot::load_from_rnote_bytes(bytes.to_vec())
-        .await
-        .context("the file is damaged or is not a note")
+    notefile::decode(bytes.to_vec()).await
+}
+
+/// "Import Rnote Note…": pick an `.rnote` file and import it.
+pub async fn import_rnote_dialog(state: State) {
+    let filter = gtk4::FileFilter::new();
+    filter.set_name(Some("Rnote notes (.rnote)"));
+    filter.add_suffix("rnote");
+    let filters = gio::ListStore::new::<gtk4::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk4::FileDialog::builder()
+        .title("Import Rnote Note")
+        .filters(&filters)
+        .build();
+    if let Some(folder) = default_folder(&state) {
+        dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+    }
+    if let Ok(file) = dialog.open_future(Some(&state.window)).await {
+        match file.path() {
+            Some(path) => {
+                import_rnote(state, path).await;
+            }
+            None => toast(&state, "Can only import notes from local folders"),
+        }
+    }
+}
+
+/// Open an Rnote note as a new Vesper note that isn't saved yet. The
+/// `.rnote` file itself is never changed. Saving suggests the same name
+/// with `.vspr`, in the same folder.
+pub async fn import_rnote(state: State, path: PathBuf) -> bool {
+    if !ensure_saved(state.clone()).await {
+        return false;
+    }
+    let result = async {
+        let (bytes, _etag) = gio::File::for_path(&path).load_contents_future().await?;
+        notefile::import_rnote(bytes.to_vec()).await
+    }
+    .await;
+    let snapshot = match result {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            tracing::warn!("importing {} failed: {e:#}", path.display());
+            toast(
+                &state,
+                &format!("Could not import “{}”: {e}", display_name(&path)),
+            );
+            return false;
+        }
+    };
+    state.canvas.load_snapshot(snapshot, None, false);
+    state.canvas.set_modified(true); // not saved as a Vesper note yet
+    state.disk_stamp.set(None);
+    state.file_monitor.replace(None);
+    state
+        .import_name
+        .replace(Some(path.with_extension(notefile::EXTENSION)));
+    crate::window::update_title(&state);
+    crate::window::refresh_sidebar(&state);
+    warn_missing_fonts(&state);
+
+    let toast = adw::Toast::builder()
+        .title(format!(
+            "Imported “{}” from Rnote. Save it to keep it as a Vesper note.",
+            display_name(&path)
+        ))
+        .button_label("Save…")
+        .timeout(10)
+        .build();
+    let weak = Rc::downgrade(&state);
+    toast.connect_button_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            spawn(&state, async move |s| {
+                save(s).await;
+            });
+        }
+    });
+    state.toasts.add_toast(toast);
+    true
 }
 
 /// Start a new empty note, using the last page settings you chose.
@@ -567,6 +652,7 @@ pub async fn new_note(state: State) {
     }
     let config: DocumentConfig = state.settings.borrow().new_document.clone();
     state.canvas.new_document(config);
+    state.import_name.replace(None);
     state.disk_stamp.set(None);
     state.file_monitor.replace(None);
     crate::window::update_title(&state);
@@ -596,7 +682,7 @@ fn remember_recent(state: &State, path: &Path) {
     crate::window::refresh_sidebar(state);
 }
 
-/// File name without `.rnote`, for showing to the user.
+/// File name without its extension (`.vspr`), for showing to the user.
 pub fn display_name(path: &Path) -> String {
     path.file_stem()
         .map(|n| n.to_string_lossy().into_owned())
@@ -605,13 +691,12 @@ pub fn display_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rnote_compose::penevent::PenEvent;
-    use rnote_compose::penpath::Element;
-    use rnote_engine::Engine;
-    use rnote_engine::engine::EngineSnapshot;
     use std::time::{Duration, Instant};
+    use vesper_compose::penevent::PenEvent;
+    use vesper_compose::penpath::Element;
+    use vesper_engine::Engine;
 
-    /// Draw a stroke, save the note to `.rnote` bytes, load them into a new
+    /// Draw a stroke, save the note to `.vspr` bytes, load them into a new
     /// engine: the stroke must still be there.
     #[test]
     fn save_and_load_keeps_strokes() {
@@ -635,12 +720,9 @@ mod tests {
 
         let ctx = gtk4::glib::MainContext::new();
         let bytes = ctx
-            .block_on(engine.save_as_rnote_bytes("test.rnote".into()))
-            .unwrap()
+            .block_on(crate::notefile::encode(engine.take_snapshot()))
             .unwrap();
-        let snapshot = ctx
-            .block_on(EngineSnapshot::load_from_rnote_bytes(bytes))
-            .unwrap();
+        let snapshot = ctx.block_on(crate::notefile::decode(bytes)).unwrap();
 
         let mut loaded = Engine::default();
         let _ = loaded.load_snapshot(snapshot);
@@ -656,7 +738,7 @@ mod tests {
 #[cfg(test)]
 mod protection_tests {
     use crate::canvas::InkCanvas;
-    use crate::testutil::{draw_stroke, note_bytes, run_until};
+    use crate::testutil::{draw_stroke, note_bytes, rnote_bytes, run_until};
     use crate::versions;
     use adw::prelude::*;
     use std::path::{Path, PathBuf};
@@ -694,27 +776,32 @@ mod protection_tests {
 
     /// A note with `strokes` strokes in a fresh folder, opened in a window.
     fn open_note(strokes: usize) -> (tempfile::TempDir, PathBuf, Open) {
-        let _ = adw::init();
         let dir = tempfile::tempdir().unwrap();
-        let note = dir.path().join("Tutorial.rnote");
+        let note = dir.path().join("Tutorial.vspr");
         std::fs::write(&note, note_bytes(strokes)).unwrap();
-        let app = adw::Application::builder()
-            .application_id(format!("io.github.yuhari278.Vesper.Test{}", next_id()))
-            .flags(gtk4::gio::ApplicationFlags::NON_UNIQUE)
-            .build();
-        app.register(gtk4::gio::Cancellable::NONE).unwrap();
-        let window = crate::window::build(&app, Some(note.clone()));
-        let canvas = find::<InkCanvas>(window.upcast_ref()).unwrap();
-        let open = Open {
-            window,
-            canvas,
-            _app: app,
-        };
+        let open = open_window(&note);
         assert!(run_until(
             || open.canvas.file().as_deref() == Some(note.as_path())
         ));
         assert_eq!(open.strokes(), strokes);
         (dir, note, open)
+    }
+
+    /// A window that was started with `file` (like `vesper file`).
+    fn open_window(file: &Path) -> Open {
+        let _ = adw::init();
+        let app = adw::Application::builder()
+            .application_id(format!("io.github.yuhari278.Vesper.Test{}", next_id()))
+            .flags(gtk4::gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(gtk4::gio::Cancellable::NONE).unwrap();
+        let window = crate::window::build(&app, Some(file.to_path_buf()));
+        let canvas = find::<InkCanvas>(window.upcast_ref()).unwrap();
+        Open {
+            window,
+            canvas,
+            _app: app,
+        }
     }
 
     /// Another computer's version arrives (like Syncthing: new file, then
@@ -822,6 +909,25 @@ mod protection_tests {
             assert_eq!(open.canvas.file().as_deref(), Some(note.as_path()));
             // The 2-stroke version it replaced is kept too.
             assert_eq!(versions::list(&versions::root(), &note).len(), 2);
+        });
+    }
+
+    #[test]
+    fn an_rnote_note_opens_as_a_new_unsaved_note() {
+        gtk4::test_synced(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let rnote = dir.path().join("Chem.rnote");
+            let bytes = rnote_bytes(2);
+            std::fs::write(&rnote, &bytes).unwrap();
+            let open = open_window(&rnote);
+            assert!(run_until(|| open.strokes() == 2), "not imported");
+            // A new note: no file yet, unsaved, named after the Rnote note.
+            assert_eq!(open.canvas.file(), None);
+            assert!(open.canvas.is_modified());
+            assert_eq!(open.window.title().as_deref(), Some("Chem – Vesper"));
+            // The Rnote note itself is left as it was.
+            assert_eq!(std::fs::read(&rnote).unwrap(), bytes);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         });
     }
 }

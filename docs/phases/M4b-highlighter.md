@@ -29,16 +29,16 @@ Fix what bothers you about Rnote's highlighter:
 ## Files
 | File | Change |
 |---|---|
-| `crates/rnote-engine/src/pdftext.rs` (new) | Reading letter boxes from PDF pages, grouping them into lines, placing them on the note, and the snapping rule (`snap_rects`, `snap_highlight`). 5 unit tests. |
-| `crates/rnote-engine/src/engine/rendering.rs` | Screen drawing in three steps with the multiply blend. |
-| `crates/rnote-engine/src/store/render_comp.rs` | Stroke drawing can be limited to some layers. |
-| `crates/rnote-engine/src/engine/strokecontent.rs` | Highlight flags; multiply in cairo drawing; new `gen_image` (direct picture). |
-| `crates/rnote-engine/src/store/stroke_comp.rs` | Copy/cut/export keep the flags; paste restores the highlight layer. Removed a function that became unused. |
-| `crates/rnote-engine/src/engine/export.rs`, `pens/selector/mod.rs` | Pictures made directly instead of via SVG. |
-| `crates/rnote-engine/src/strokes/vectorimage.rs`, `bitmapimage.rs`, `stroke.rs` | Pages store their text lines; filled on PDF import. |
-| `crates/rnote-engine/src/pens/brush.rs` | Snapping on pen-up; Alt turns it off. |
-| `crates/rnote-engine/Cargo.toml`, `src/lib.rs` | `kurbo013` (the geometry library version hayro uses; already downloaded, nothing new) and the new module. |
-| `crates/UPSTREAM.md` | All of the above listed as our patches. |
+| `crates/vesper-engine/src/pdftext.rs` (new) | Reading letter boxes from PDF pages, grouping them into lines, placing them on the note, and the snapping rule (`snap_rects`, `snap_highlight`). 5 unit tests. |
+| `crates/vesper-engine/src/engine/rendering.rs` | Screen drawing in three steps with the multiply blend. |
+| `crates/vesper-engine/src/store/render_comp.rs` | Stroke drawing can be limited to some layers. |
+| `crates/vesper-engine/src/engine/strokecontent.rs` | Highlight flags; multiply in cairo drawing; new `gen_image` (direct picture). |
+| `crates/vesper-engine/src/store/stroke_comp.rs` | Copy/cut/export keep the flags; paste restores the highlight layer. Removed a function that became unused. |
+| `crates/vesper-engine/src/engine/export.rs`, `pens/selector/mod.rs` | Pictures made directly instead of via SVG. |
+| `crates/vesper-engine/src/strokes/vectorimage.rs`, `bitmapimage.rs`, `stroke.rs` | Pages store their text lines; filled on PDF import. |
+| `crates/vesper-engine/src/pens/brush.rs` | Snapping on pen-up; Alt turns it off. |
+| `crates/vesper-engine/Cargo.toml`, `src/lib.rs` | `kurbo013` (the geometry library version hayro uses; already downloaded, nothing new) and the new module. |
+| `crates/ENGINE.md` | All of the above listed as our patches. |
 | `src/highlighter.rs` (new) | Tests for the whole feature (below). |
 | `src/testutil.rs` (new) | Test helpers shared by all tests: the small PDF builder, waiting on the engine, drawing a stroke (optionally holding Alt). |
 | `src/imexport.rs` | Its tests use the shared helpers. |
@@ -58,7 +58,7 @@ Fix what bothers you about Rnote's highlighter:
 ## Tests
 ```bash
 cargo test                     # 17 tests (Vesper)
-cargo test -p rnote-engine     # 7 tests (5 new, for the snapping rule)
+cargo test -p vesper-engine     # 7 tests (5 new, for the snapping rule)
 cargo clippy --all-targets     # 0 warnings in our code (3 old ones in untouched Rnote code)
 ```
 New tests, all using a real PDF built inside the test:

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tells the desktop what a .vspr file is (installed by install.sh into
+     ~/.local/share/mime/packages). Recognised by name, or by the
+     "mimetype" entry every .vspr zip starts with (at byte 38). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-vesper-note">
+    <comment>Vesper note</comment>
+    <sub-class-of type="application/zip"/>
+    <icon name="io.github.yuhari278.Vesper"/>
+    <glob pattern="*.vspr"/>
+    <magic priority="60">
+      <match type="string" offset="38" value="application/x-vesper-note"/>
+    </magic>
+  </mime-type>
+</mime-info>

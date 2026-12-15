@@ -15,14 +15,14 @@ mod input;
 
 use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
 use p2d::bounding_volume::{Aabb, BoundingVolume};
-use rnote_compose::ext::AabbExt;
-use rnote_engine::document::DocumentConfig;
-use rnote_engine::engine::{EngineConfigShared, EngineSnapshot};
-use rnote_engine::ext::GrapheneRectExt;
-use rnote_engine::{Camera, Engine, WidgetFlags, image};
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use vesper_compose::ext::AabbExt;
+use vesper_engine::document::DocumentConfig;
+use vesper_engine::engine::{EngineConfigShared, EngineSnapshot};
+use vesper_engine::ext::GrapheneRectExt;
+use vesper_engine::{Camera, Engine, WidgetFlags, image};
 
 /// Callback the window registers to refresh its buttons after engine changes.
 type UiUpdateFn = Box<dyn Fn(&InkCanvas, &WidgetFlags)>;
@@ -45,7 +45,7 @@ mod imp {
         pub(super) initialized: Cell<bool>,
         /// True while a frame callback for an engine animation is running.
         pub(super) animating: Cell<bool>,
-        /// The `.rnote` file this note is saved in (None = not saved yet).
+        /// The `.vspr` file this note is saved in (None = not saved yet).
         pub(super) file: RefCell<Option<PathBuf>>,
         /// Unsaved changes since the last save/open.
         pub(super) modified: Cell<bool>,
@@ -76,11 +76,8 @@ mod imp {
             obj.set_focusable(true); // needed to receive key presses
             obj.set_overflow(gtk4::Overflow::Hidden);
 
-            // Give the engine its settings, and the folder with its sounds/fonts.
-            let flags = self
-                .engine
-                .borrow_mut()
-                .install_config(&self.config, Some(crate::engine_data_dir()));
+            // Give the engine its settings.
+            let flags = self.engine.borrow_mut().install_config(&self.config);
             obj.handle_widget_flags(flags);
 
             input::setup_controllers(&obj);
@@ -249,7 +246,7 @@ impl InkCanvas {
 
     /// Replace the current note with a loaded one. `keep_view`: stay at the
     /// same place and zoom (when reloading the same note).
-    pub fn load_snapshot(&self, snapshot: EngineSnapshot, file: &Path, keep_view: bool) {
+    pub fn load_snapshot(&self, snapshot: EngineSnapshot, file: Option<&Path>, keep_view: bool) {
         let view = keep_view.then(|| self.engine_ref().camera.clone());
         let mut flags = self.engine_mut().load_snapshot(snapshot);
         if let Some(camera) = view {
@@ -260,7 +257,7 @@ impl InkCanvas {
             .engine_mut()
             .set_scale_factor(self.scale_factor() as f64);
         self.imp().old_viewport.set(None);
-        self.set_file(Some(file));
+        self.set_file(file);
         self.handle_widget_flags(flags);
         self.set_modified(false);
     }

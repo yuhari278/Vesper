@@ -1,7 +1,7 @@
 //! The OneNote-style highlighter (milestone M4b).
 //!
 //! **Even color, text stays readable.** Highlights are drawn by the engine
-//! (patched, see `crates/UPSTREAM.md`) as one group combined with
+//! (patched, see `crates/ENGINE.md`) as one group combined with
 //! *multiply* onto the paper and PDF below: yellow on white stays yellow,
 //! black text stays black, and overlapping highlights don't get darker.
 //! Pen ink is drawn on top. Exports (PDF, PNG) use the same rule.
@@ -11,18 +11,17 @@ mod tests {
     use crate::testutil::{block_on, draw_stroke, draw_stroke_holding, tiny_pdf};
     use gtk4::prelude::*;
     use gtk4::{gdk, glib, gsk};
-    use rnote_compose::Color;
-    use rnote_compose::penevent::ModifierKey;
-    use rnote_compose::shapes::Shapeable;
-    use rnote_engine::Engine;
-    use rnote_engine::engine::EngineConfigShared;
-    use rnote_engine::engine::EngineSnapshot;
-    use rnote_engine::engine::export::{DocPagesExportFormat, DocPagesExportPrefs};
-    use rnote_engine::pens::PenStyle;
-    use rnote_engine::pens::pensconfig::brushconfig::BrushStyle;
-    use rnote_engine::strokes::Stroke;
-    use rnote_engine::strokes::resize::ImageSizeOption;
     use std::time::Duration;
+    use vesper_compose::Color;
+    use vesper_compose::penevent::ModifierKey;
+    use vesper_compose::shapes::Shapeable;
+    use vesper_engine::Engine;
+    use vesper_engine::engine::EngineConfigShared;
+    use vesper_engine::engine::export::{DocPagesExportFormat, DocPagesExportPrefs};
+    use vesper_engine::pens::PenStyle;
+    use vesper_engine::pens::pensconfig::brushconfig::BrushStyle;
+    use vesper_engine::strokes::Stroke;
+    use vesper_engine::strokes::resize::ImageSizeOption;
 
     const YELLOW: (f64, f64, f64) = (1.0, 0.93, 0.0);
 
@@ -51,7 +50,7 @@ mod tests {
             prefs.adjust_document = true;
         }
         let mut engine = Engine::default();
-        let _ = engine.install_config(&config, None);
+        let _ = engine.install_config(&config);
         let receiver =
             engine.generate_pdf_pages_from_bytes(tiny_pdf(1), na::vector![0.0, 0.0], None, None);
         let pages = block_on(receiver).unwrap().unwrap();
@@ -300,13 +299,11 @@ mod tests {
     #[test]
     fn snapping_still_works_after_saving_and_opening() {
         let (engine, _) = note_with_pdf();
-        let bytes = block_on(engine.save_as_rnote_bytes("t.rnote".into()))
-            .unwrap()
-            .unwrap();
-        let snapshot = block_on(EngineSnapshot::load_from_rnote_bytes(bytes)).unwrap();
+        let bytes = crate::notefile::to_bytes(&engine.take_snapshot()).unwrap();
+        let snapshot = crate::notefile::from_bytes(&bytes).unwrap();
         let mut engine = Engine::default();
         let config = EngineConfigShared::default();
-        let _ = engine.install_config(&config, None);
+        let _ = engine.install_config(&config);
         let _ = engine.load_snapshot(snapshot);
 
         use_highlighter(&mut engine, &config, true);
