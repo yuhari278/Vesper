@@ -29,7 +29,7 @@ fi
 mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/vesper/data" "$ROOT/usr/bin" \
     "$ROOT/usr/share/applications" "$ROOT/usr/share/icons/hicolor/scalable/apps" \
     "$ROOT/usr/share/mime/packages" "$ROOT/usr/share/doc/vesper"
-install -m 755 "$SRC/target/release/vesper" "$ROOT/usr/lib/vesper/vesper"
+install -m 755 "${CARGO_TARGET_DIR:-$SRC/target}/release/vesper" "$ROOT/usr/lib/vesper/vesper"
 strip --strip-unneeded "$ROOT/usr/lib/vesper/vesper"
 cp -r "$SRC/data/icons" "$SRC/data/fonts" "$ROOT/usr/lib/vesper/data/"
 ln -s ../lib/vesper/vesper "$ROOT/usr/bin/vesper"
