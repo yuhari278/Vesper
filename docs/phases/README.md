@@ -1,0 +1,18 @@
+# Vesper — phase reports
+
+One report per milestone, written after the milestone is tested. Each covers what changed, which files were added or edited, what the code review found and fixed, and how to test it.
+
+| Phase | Report | Status |
+|---|---|---|
+| M0 | [Project setup](M0-setup.md) | ✅ Done |
+| M1 | [Window and pressure canvas](M1-pressure-canvas.md) | ✅ Done |
+| M2 | [Tool bar](M2-tools.md) | ✅ Done |
+| M3 | [Documents: open/save, pages, notes folder](M3-documents.md) | ✅ Done |
+| M4 | [PDF import, pictures, clipboard, export](M4-pdf-images.md) | ✅ Done |
+| M4b | [OneNote-style highlighter (snap to PDF text, even color)](M4b-highlighter.md) | ✅ Done (self-tested) |
+| M5 | [Shapes and text boxes (with fonts that travel)](M5-shapes-text.md) | ✅ Done (self-tested) |
+| M6 | [Your customizations: remembered tools, pen settings, Preferences, shortcuts](M6-customizations.md) | ✅ Done (self-tested) |
+| M7 | [Windows build, installers, Rnote text that lines up](M7-packaging.md) | ✅ Linux done · ⚠️ Windows untested |
+| U1 | [Protect your notes: earlier versions, changes from another computer](U1-note-protection.md) | ✅ Done (self-tested) |
+
+Changes to the vendored Rnote engine are always also listed in [`crates/UPSTREAM.md`](../../crates/UPSTREAM.md).

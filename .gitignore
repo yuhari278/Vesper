@@ -1,0 +1,18 @@
+# Build output (cargo) and the Windows bundle made by packaging/windows/build.sh
+/target
+/dist
+
+# Half-written files (versions and saves write *.part first, then rename)
+*.part
+
+# Editors and operating systems
+*.swp
+*~
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local Claude Code files (personal instructions and settings)
+CLAUDE.md
+.claude/

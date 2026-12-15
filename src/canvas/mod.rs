@@ -1,0 +1,388 @@
+//! The drawing canvas: a custom GTK widget that owns Rnote's `Engine`.
+//!
+//! The engine does the hard work (strokes, pressure smoothing, rendering,
+//! undo history). This widget only:
+//!   1. passes pen/mouse/keyboard input to the engine (see `input.rs`),
+//!   2. tells the engine how big the visible area is (`size_allocate`),
+//!   3. asks the engine to draw itself (`snapshot`),
+//!   4. reacts to the `WidgetFlags` the engine returns after each change.
+//!
+//! GTK widgets in Rust come in two halves: the private `imp` module holds the
+//! data and overrides GTK methods, and the public `InkCanvas` type is the
+//! handle you pass around.
+
+mod input;
+
+use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
+use p2d::bounding_volume::{Aabb, BoundingVolume};
+use rnote_compose::ext::AabbExt;
+use rnote_engine::document::DocumentConfig;
+use rnote_engine::engine::{EngineConfigShared, EngineSnapshot};
+use rnote_engine::ext::GrapheneRectExt;
+use rnote_engine::{Camera, Engine, WidgetFlags, image};
+use std::cell::{Cell, Ref, RefCell, RefMut};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// Callback the window registers to refresh its buttons after engine changes.
+type UiUpdateFn = Box<dyn Fn(&InkCanvas, &WidgetFlags)>;
+
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct InkCanvas {
+        pub(super) engine: RefCell<Engine>,
+        /// Shared pen settings (style, colors, widths). The engine reads it
+        /// live, and our toolbar writes to it.
+        pub(super) config: EngineConfigShared,
+        pub(super) ui_update: RefCell<Vec<UiUpdateFn>>,
+        /// Last pointer position over the canvas (used as the zoom center).
+        pub(super) pointer_pos: Cell<Option<na::Vector2<f64>>>,
+        /// Part of the document already rendered; see `size_allocate`.
+        pub(super) old_viewport: Cell<Option<Aabb>>,
+        /// We center the document once, on the first layout.
+        pub(super) initialized: Cell<bool>,
+        /// True while a frame callback for an engine animation is running.
+        pub(super) animating: Cell<bool>,
+        /// The `.rnote` file this note is saved in (None = not saved yet).
+        pub(super) file: RefCell<Option<PathBuf>>,
+        /// Unsaved changes since the last save/open.
+        pub(super) modified: Cell<bool>,
+        pub(super) task_handler: RefCell<Option<glib::JoinHandle<()>>>,
+        /// A finger on the touch screen draws (else it scrolls).
+        pub(super) touch_draws: Cell<bool>,
+        /// The crosshair cursor is shown (set only when it changes).
+        pub(super) drawing_cursor: Cell<bool>,
+        /// Keyboard input, and the input method used while typing in a text
+        /// box (accents, compose key, other scripts). Set up in `input.rs`.
+        pub(super) keys: RefCell<Option<(gtk4::EventControllerKey, gtk4::IMMulticontext)>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for InkCanvas {
+        const NAME: &'static str = "InkCanvas";
+        type Type = super::InkCanvas;
+        type ParentType = gtk4::Widget;
+    }
+
+    impl ObjectImpl for InkCanvas {
+        fn constructed(&self) {
+            self.parent_constructed();
+            let obj = self.obj();
+
+            obj.set_hexpand(true);
+            obj.set_vexpand(true);
+            obj.set_focusable(true); // needed to receive key presses
+            obj.set_overflow(gtk4::Overflow::Hidden);
+
+            // Give the engine its settings, and the folder with its sounds/fonts.
+            let flags = self
+                .engine
+                .borrow_mut()
+                .install_config(&self.config, Some(crate::engine_data_dir()));
+            obj.handle_widget_flags(flags);
+
+            input::setup_controllers(&obj);
+            obj.setup_engine_tasks();
+
+            // Re-render sharply when the window moves to a HiDPI screen.
+            obj.connect_scale_factor_notify(|canvas| {
+                let scale = canvas.scale_factor() as f64;
+                let flags = canvas.engine_mut().set_scale_factor(scale);
+                canvas.handle_widget_flags(flags);
+            });
+        }
+
+        fn dispose(&self) {
+            if let Some(handle) = self.task_handler.take() {
+                handle.abort();
+            }
+        }
+    }
+
+    impl WidgetImpl for InkCanvas {
+        /// Called by GTK whenever the canvas gets a (new) size.
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            let obj = self.obj();
+
+            if !self.initialized.get() {
+                self.initialized.set(true);
+                let scale = obj.scale_factor() as f64;
+                let _ = obj.engine_mut().set_scale_factor(scale);
+                // Show the top of the first page, horizontally centered.
+                let _ = obj.engine_mut().return_to_origin(Some(width as f64));
+            }
+
+            // Tell the camera the visible size, and re-clamp its position.
+            let mut engine = obj.engine_mut();
+            let offset = engine.camera.offset();
+            let _ = engine.camera_set_size(na::vector![width as f64, height as f64]);
+            let _ = engine.camera_set_offset(offset);
+            let new_viewport = engine.camera.viewport();
+            let _ = engine.update_background_rendering_current_viewport();
+
+            // Re-render strokes only when the view moved outside the area
+            // we already rendered (plus a margin). Same idea as Rnote.
+            let needs_render = match self.old_viewport.get() {
+                Some(old) => !old
+                    .extend_by(old.extents() * image::VIEWPORT_EXTENTS_MARGIN_FACTOR * 0.8)
+                    .contains(&new_viewport),
+                None => true,
+            };
+            if needs_render {
+                self.old_viewport.set(Some(new_viewport));
+                let _ = engine.update_content_rendering_current_viewport();
+            }
+            drop(engine);
+            obj.queue_draw();
+        }
+
+        /// Called by GTK to draw the canvas.
+        fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            let obj = self.obj();
+            let bounds = Aabb::new_positive(
+                na::point![0.0, 0.0],
+                na::point![obj.width() as f64, obj.height() as f64],
+            );
+            snapshot.push_clip(&graphene::Rect::from_p2d_aabb(bounds));
+            if let Err(e) = self.engine.borrow().draw_to_gtk_snapshot(snapshot, bounds) {
+                tracing::error!("drawing the canvas failed: {e:?}");
+            }
+            snapshot.pop();
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct InkCanvas(ObjectSubclass<imp::InkCanvas>)
+        @extends gtk4::Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+impl Default for InkCanvas {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InkCanvas {
+    pub fn new() -> Self {
+        glib::Object::new()
+    }
+
+    /// Read access to the engine. Don't hold it across calls that may change it.
+    pub fn engine_ref(&self) -> Ref<'_, Engine> {
+        self.imp().engine.borrow()
+    }
+
+    /// Write access to the engine.
+    pub fn engine_mut(&self) -> RefMut<'_, Engine> {
+        self.imp().engine.borrow_mut()
+    }
+
+    /// Whether a finger on the touch screen draws (Preferences).
+    pub fn set_touch_draws(&self, draws: bool) {
+        self.imp().touch_draws.set(draws);
+    }
+
+    /// The pen settings shared with the engine. Write to it to change
+    /// colors, widths and styles: `canvas.engine_config().write().pens_config...`
+    pub fn engine_config(&self) -> EngineConfigShared {
+        self.imp().config.clone()
+    }
+
+    /// Register a callback for refreshing buttons/labels after engine changes.
+    pub fn connect_ui_update<F: Fn(&InkCanvas, &WidgetFlags) + 'static>(&self, f: F) {
+        self.imp().ui_update.borrow_mut().push(Box::new(f));
+    }
+
+    /// Every engine call returns `WidgetFlags` saying what must be updated.
+    /// This is the single place where we act on them.
+    pub fn handle_widget_flags(&self, flags: WidgetFlags) {
+        if flags.redraw {
+            self.queue_draw();
+        }
+        if flags.resize || flags.view_modified || flags.zoomed_temporarily {
+            self.queue_allocate();
+        }
+        if flags.store_modified {
+            self.imp().modified.set(true);
+        }
+        if let Some(typing) = flags.enable_text_preprocessing
+            && let Some((keys, im)) = self.imp().keys.borrow().as_ref()
+        {
+            // While typing, letters come as text from the input method;
+            // otherwise as plain key presses (e.g. Delete for a selection).
+            keys.set_im_context(typing.then_some(im));
+        }
+        if flags.zoomed {
+            // After a zoom, everything visible must be re-rendered at the new
+            // resolution, so forget the previously rendered area.
+            self.imp().old_viewport.set(None);
+            self.queue_allocate();
+        }
+        for f in self.imp().ui_update.borrow().iter() {
+            f(self, &flags);
+        }
+        self.schedule_animation_frame();
+    }
+
+    /// The file this note is saved in, if any.
+    pub fn file(&self) -> Option<PathBuf> {
+        self.imp().file.borrow().clone()
+    }
+
+    pub fn set_file(&self, file: Option<&Path>) {
+        self.imp().file.replace(file.map(Path::to_path_buf));
+    }
+
+    /// Whether there are changes that are not saved yet.
+    pub fn is_modified(&self) -> bool {
+        self.imp().modified.get()
+    }
+
+    pub fn set_modified(&self, modified: bool) {
+        self.imp().modified.set(modified);
+    }
+
+    /// Replace the current note with a loaded one. `keep_view`: stay at the
+    /// same place and zoom (when reloading the same note).
+    pub fn load_snapshot(&self, snapshot: EngineSnapshot, file: &Path, keep_view: bool) {
+        let view = keep_view.then(|| self.engine_ref().camera.clone());
+        let mut flags = self.engine_mut().load_snapshot(snapshot);
+        if let Some(camera) = view {
+            self.engine_mut().camera = camera;
+        }
+        // The file's camera has its own scale; use this screen's.
+        flags |= self
+            .engine_mut()
+            .set_scale_factor(self.scale_factor() as f64);
+        self.imp().old_viewport.set(None);
+        self.set_file(Some(file));
+        self.handle_widget_flags(flags);
+        self.set_modified(false);
+    }
+
+    /// Start a new, empty note with the given page settings.
+    pub fn new_document(&self, config: DocumentConfig) {
+        let mut flags = {
+            let mut engine = self.engine_mut();
+            engine.document.config = config;
+            engine.clear() // removes all strokes and the undo history
+                | engine.doc_resize_to_fit_content()
+                | engine.background_rendering_regenerate()
+                // top of the first page, horizontally centered
+                | engine.return_to_origin(Some(self.width() as f64))
+        };
+        flags.refresh_ui = true;
+        self.imp().old_viewport.set(None);
+        self.set_file(None);
+        self.handle_widget_flags(flags);
+        self.set_modified(false);
+    }
+
+    /// Last pointer position over the canvas, if the pointer is on it.
+    pub(super) fn pointer_pos(&self) -> Option<na::Vector2<f64>> {
+        self.imp().pointer_pos.get()
+    }
+
+    pub(super) fn set_pointer_pos(&self, pos: Option<na::Vector2<f64>>) {
+        self.imp().pointer_pos.set(pos);
+    }
+
+    pub fn undo(&self) {
+        let flags = self.engine_mut().undo(Instant::now());
+        self.handle_widget_flags(flags);
+    }
+
+    pub fn redo(&self) {
+        let flags = self.engine_mut().redo(Instant::now());
+        self.handle_widget_flags(flags);
+    }
+
+    /// Multiply the zoom by `factor`, keeping the point `focus` (in widget
+    /// coordinates) fixed on screen. Without a focus, the center stays fixed.
+    pub fn zoom_by(&self, factor: f64, focus: Option<na::Vector2<f64>>) {
+        let (old_zoom, offset, size) = {
+            let engine = self.engine_ref();
+            (
+                engine.camera.total_zoom(),
+                engine.camera.offset(),
+                engine.camera.size(),
+            )
+        };
+        let new_zoom = (old_zoom * factor).clamp(Camera::ZOOM_MIN, Camera::ZOOM_MAX);
+        let focus = focus.unwrap_or(size * 0.5);
+        let new_offset = ((offset + focus) / old_zoom) * new_zoom - focus;
+
+        let mut flags = self.engine_mut().zoom_w_timeout(new_zoom);
+        flags |= self.engine_mut().camera_set_offset_expand(new_offset);
+        self.handle_widget_flags(flags);
+    }
+
+    /// Move the view by `delta` pixels.
+    pub fn pan_by(&self, delta: na::Vector2<f64>) {
+        let offset = self.engine_ref().camera.offset();
+        let flags = self.engine_mut().camera_set_offset_expand(offset + delta);
+        self.handle_widget_flags(flags);
+    }
+
+    /// The engine runs slow work (e.g. rendering images, zoom timeouts) in the
+    /// background and sends "tasks" back to us. We handle them here, on the
+    /// UI thread.
+    fn setup_engine_tasks(&self) {
+        let handle = glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            async move {
+                let Some(mut tasks) = canvas.engine_mut().take_engine_tasks_rx() else {
+                    tracing::error!("engine task receiver was already taken");
+                    return;
+                };
+                while let Some(task) = tasks.recv().await {
+                    let (flags, quit) = canvas.engine_mut().handle_engine_task(task);
+                    canvas.handle_widget_flags(flags);
+                    if quit {
+                        break;
+                    }
+                }
+            }
+        ));
+        self.imp().task_handler.replace(Some(handle));
+    }
+
+    /// Some tools (e.g. the laser pointer) animate: the engine "claims" a
+    /// frame and wants to be called on the next screen refresh. We run a
+    /// per-frame callback only while frames are wanted, so the app stays
+    /// idle (no CPU use) when nothing moves.
+    fn schedule_animation_frame(&self) {
+        if self.imp().animating.get() || !self.engine_ref().animation.frame_in_flight() {
+            return;
+        }
+        self.imp().animating.set(true);
+        self.add_tick_callback(|canvas, _clock| {
+            if canvas.engine_mut().animation.process_frame() {
+                canvas.engine_mut().handle_animation_frame();
+                canvas.queue_draw();
+            }
+            if canvas.engine_ref().animation.frame_in_flight() {
+                glib::ControlFlow::Continue
+            } else {
+                canvas.imp().animating.set(false);
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    /// Show a crosshair while drawing, the normal arrow otherwise.
+    /// Called for every pen event, so it only acts when the state changes.
+    pub(crate) fn set_drawing_cursor(&self, drawing: bool) {
+        if self.imp().drawing_cursor.replace(drawing) == drawing {
+            return;
+        }
+        let name = if drawing { "crosshair" } else { "default" };
+        self.set_cursor(gdk::Cursor::from_name(name, None).as_ref());
+    }
+}

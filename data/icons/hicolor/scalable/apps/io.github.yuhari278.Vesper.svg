@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Vesper app icon: a page with a highlighted line and a pen -->
+  <rect x="18" y="10" width="84" height="108" rx="10" fill="#f6f5f0" stroke="#c9c6bb" stroke-width="2"/>
+  <rect x="30" y="38" width="52" height="12" rx="2" fill="#ffe94d"/>
+  <g stroke="#9a978d" stroke-width="3" stroke-linecap="round">
+    <line x1="32" y1="30" x2="78" y2="30"/>
+    <line x1="32" y1="44" x2="72" y2="44"/>
+    <line x1="32" y1="58" x2="76" y2="58"/>
+    <line x1="32" y1="72" x2="60" y2="72"/>
+  </g>
+  <path d="M34 98 C44 86, 52 104, 62 92" fill="none" stroke="#2266d8" stroke-width="4" stroke-linecap="round"/>
+  <g transform="rotate(45 92 82)">
+    <rect x="84" y="34" width="16" height="62" rx="3" fill="#2266d8"/>
+    <rect x="84" y="34" width="16" height="10" rx="3" fill="#174a9e"/>
+    <path d="M84 96 L100 96 L92 112 Z" fill="#e9d8b4"/>
+    <path d="M89.5 107 L94.5 107 L92 112 Z" fill="#1d1d1d"/>
+  </g>
+</svg>

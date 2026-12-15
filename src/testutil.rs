@@ -1,0 +1,140 @@
+//! Helpers shared by tests (only compiled for `cargo test`).
+
+use rnote_compose::penevent::{ModifierKey, PenEvent};
+use rnote_compose::penpath::Element;
+use rnote_engine::Engine;
+use std::time::{Duration, Instant};
+
+/// A small but valid PDF with `pages` A4 pages, each with a few text lines.
+pub fn tiny_pdf(pages: usize) -> Vec<u8> {
+    let mut objects: Vec<String> = Vec::new();
+    objects.push("<< /Type /Catalog /Pages 2 0 R >>".into());
+    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", 4 + i * 2)).collect();
+    objects.push(format!(
+        "<< /Type /Pages /Kids [{}] /Count {pages} >>",
+        kids.join(" ")
+    ));
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into());
+    for p in 0..pages {
+        let content_id = 5 + p * 2;
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
+             /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+        ));
+        let text: String = (0..5)
+            .map(|l| {
+                format!(
+                    "BT /F1 14 Tf 72 {} Td (Page {} line {}) Tj ET\n",
+                    760 - l * 24,
+                    p + 1,
+                    l + 1
+                )
+            })
+            .collect();
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{text}endstream",
+            text.len()
+        ));
+    }
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (i, obj) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf += &format!("{} 0 obj\n{obj}\nendobj\n", i + 1);
+    }
+    let xref = pdf.len();
+    pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for o in offsets {
+        pdf += &format!("{o:010} 00000 n \n");
+    }
+    pdf += &format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    );
+    pdf.into_bytes()
+}
+
+/// Wait for an engine result (background work) inside a test.
+pub fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
+    // Each test gets its own loop: GTK forbids sharing one between threads.
+    gtk4::glib::MainContext::new().block_on(f)
+}
+
+/// Draw one stroke with the current tool through `points` (note
+/// coordinates), with extra points in between, like a real pen.
+pub fn draw_stroke(engine: &mut Engine, points: &[(f64, f64)]) {
+    draw_stroke_holding(engine, points, &[]);
+}
+
+/// [draw_stroke] while holding `keys` (e.g. Alt).
+pub fn draw_stroke_holding(engine: &mut Engine, points: &[(f64, f64)], keys: &[ModifierKey]) {
+    let start = Instant::now();
+    let mut t = 0;
+    let mut path = Vec::new();
+    for pair in points.windows(2) {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        for i in 0..20 {
+            let f = i as f64 / 20.0;
+            path.push((x0 + (x1 - x0) * f, y0 + (y1 - y0) * f));
+        }
+    }
+    path.push(*points.last().unwrap());
+    let last = path.len() - 1;
+    for (i, (x, y)) in path.into_iter().enumerate() {
+        let element = Element::new(na::vector![x, y], 0.5);
+        let modifier_keys = keys.iter().copied().collect();
+        let event = if i == last {
+            PenEvent::Up {
+                element,
+                modifier_keys,
+            }
+        } else {
+            PenEvent::Down {
+                element,
+                modifier_keys,
+            }
+        };
+        t += 8;
+        let _ = engine.handle_pen_event(event, None, start + Duration::from_millis(t));
+    }
+}
+
+/// The folder tests use instead of your settings and data folders (see
+/// `user_dirs`): `target/test-home`, emptied at the start of each test run.
+pub fn home() -> std::path::PathBuf {
+    static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let dir =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-home"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    })
+    .clone()
+}
+
+/// Run the app's main loop until `done()` (or 5 s pass). Returns `done()`.
+pub fn run_until(done: impl Fn() -> bool) -> bool {
+    let context = gtk4::glib::MainContext::default();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < end {
+        while context.iteration(false) {}
+        if done() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    done()
+}
+
+/// `.rnote` bytes of a note with `strokes` short strokes.
+pub fn note_bytes(strokes: usize) -> Vec<u8> {
+    let mut engine = Engine::default();
+    for i in 0..strokes {
+        let y = 100.0 + 40.0 * i as f64;
+        draw_stroke(&mut engine, &[(100.0, y), (200.0, y), (300.0, y)]);
+    }
+    block_on(engine.save_as_rnote_bytes("test.rnote".into()))
+        .unwrap()
+        .unwrap()
+}

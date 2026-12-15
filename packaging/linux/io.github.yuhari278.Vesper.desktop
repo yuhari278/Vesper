@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Vesper
+GenericName=Handwritten Notes
+Comment=Write notes and annotate PDFs with your pen
+Exec=vesper %F
+Icon=io.github.yuhari278.Vesper
+Terminal=false
+Categories=Office;Education;Graphics;
+Keywords=note;pen;stylus;handwriting;pdf;annotate;highlighter;rnote;
+MimeType=application/x-rnote;
+StartupNotify=true
+StartupWMClass=io.github.yuhari278.Vesper
