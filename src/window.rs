@@ -118,6 +118,7 @@ pub fn build_with_state(
         })
     };
     let toolbar = crate::tools::build(&target, &choices);
+    toolbar.set_text_snap(settings.borrow().highlight_snap.engine());
     let sidebar = Sidebar::new();
     // The page settings change the note you're looking at.
     let page_settings = PageSettings::new(
@@ -406,11 +407,18 @@ pub fn build_with_state(
     });
     window.add_action(&open_file);
 
-    // "win.tool::pen" etc. (Ctrl+1..4) select a tool in the tool bar.
+    // "win.tool::pen" etc. (Ctrl+1..8) select a tool in the tool bar;
+    // "win.tool::laser" etc. a tool behind "More tools".
     let tool = gio::SimpleAction::new("tool", Some(glib::VariantTy::STRING));
-    let tools = state.toolbar.tools.clone();
+    let (tools, extras) = (state.toolbar.tools.clone(), state.toolbar.extras.clone());
     tool.connect_activate(move |_, param| {
-        if let Some(name) = param.and_then(|p| p.get::<String>()) {
+        let Some(name) = param.and_then(|p| p.get::<String>()) else {
+            return;
+        };
+        if crate::tools::Extra::from_id(&name).is_some() {
+            extras.set_active_name(Some(&name));
+            tools.set_active_name(Some(crate::tools::Tool::More.id()));
+        } else {
             tools.set_active_name(Some(&name));
         }
     });
@@ -605,6 +613,12 @@ pub fn apply_shortcuts(state: &State) {
         if let Some(toggle) = state.toolbar.tools.toggle_by_name(tool.id()) {
             let action = format!("win.tool::{}", tool.id());
             toggle.set_tooltip(&crate::shortcuts::with_label(&app, tool.name(), &action));
+        }
+    }
+    for extra in crate::tools::Extra::ALL {
+        if let Some(toggle) = state.toolbar.extras.toggle_by_name(extra.id()) {
+            let action = format!("win.tool::{}", extra.id());
+            toggle.set_tooltip(&crate::shortcuts::with_label(&app, extra.name(), &action));
         }
     }
     let tip = |text, action| crate::shortcuts::with_label(&app, text, action);

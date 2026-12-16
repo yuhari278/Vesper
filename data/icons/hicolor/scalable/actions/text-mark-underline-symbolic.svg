@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Underline: a letter U over a line -->
+  <g fill="none" stroke="#222" stroke-width="1.6" stroke-linecap="round">
+    <path d="M4.5 1.5 V7 A3.5 3.5 0 0 0 11.5 7 V1.5"/>
+  </g>
+  <rect x="2" y="13" width="12" height="1.75" rx="0.6" fill="#222"/>
+</svg>

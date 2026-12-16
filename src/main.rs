@@ -51,6 +51,16 @@ fn main() -> gtk4::glib::ExitCode {
         unsafe { std::env::set_var("PANGOCAIRO_BACKEND", "fc") };
     }
 
+    // How GTK draws (Preferences → Graphics → Renderer). Automatic uses
+    // OpenGL with NVIDIA's driver, where GTK's default (Vulkan) left bits
+    // of old text on screen. GSK_RENDERER=… set by you still wins.
+    if std::env::var_os("GSK_RENDERER").is_none()
+        && let Some(renderer) = settings::Settings::load().renderer.gsk_name()
+    {
+        // SAFETY: as above, nothing else runs yet.
+        unsafe { std::env::set_var("GSK_RENDERER", renderer) };
+    }
+
     // Print engine log messages to the terminal. Set RUST_LOG=debug for more.
     tracing_subscriber::fmt()
         .with_env_filter(

@@ -18,10 +18,11 @@ use vesper_compose::builders::{PenPathBuilderType, ShapeBuilderType};
 use vesper_compose::style::PressureCurve;
 use vesper_engine::engine::EngineConfigShared;
 use vesper_engine::pens::PenStyle;
-use vesper_engine::pens::pensconfig::brushconfig::BrushStyle;
+use vesper_engine::pens::pensconfig::brushconfig::{BrushStyle, TextMark, TextSnap};
 use vesper_engine::pens::pensconfig::eraserconfig::EraserStyle;
 use vesper_engine::pens::pensconfig::selectorconfig::SelectorStyle;
 use vesper_engine::pens::pensconfig::shaperconfig::ShaperStyle;
+use vesper_engine::pens::pensconfig::toolsconfig::ToolStyle;
 use vesper_engine::strokes::textstroke::{FontStyle, TextAttribute, TextStyle};
 
 /// The tools in our tool bar.
@@ -33,16 +34,19 @@ pub enum Tool {
     Select,
     Shapes,
     Text,
+    /// One button for the tools used less often (see [`Extra`]).
+    More,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Pen,
         Tool::Highlighter,
         Tool::Eraser,
         Tool::Select,
         Tool::Shapes,
         Tool::Text,
+        Tool::More,
     ];
 
     /// Short id, used as the toggle name and stack page name.
@@ -54,6 +58,7 @@ impl Tool {
             Tool::Select => "select",
             Tool::Shapes => "shapes",
             Tool::Text => "text",
+            Tool::More => "more",
         }
     }
 
@@ -69,6 +74,8 @@ impl Tool {
             Tool::Select => "pen-selector-symbolic",
             Tool::Shapes => "pen-shaper-symbolic",
             Tool::Text => "pen-typewriter-symbolic",
+            // Shows the extra tool chosen last (set when building the bar).
+            Tool::More => Extra::VerticalSpace.icon(),
         }
     }
 
@@ -81,6 +88,62 @@ impl Tool {
             Tool::Select => "Select",
             Tool::Shapes => "Shapes",
             Tool::Text => "Text",
+            Tool::More => "More tools",
+        }
+    }
+}
+
+/// The tools behind the "More tools" button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    /// Drag down to make room between lines (or up to close it).
+    VerticalSpace,
+    /// A red pointer trail that fades, for showing things.
+    Laser,
+}
+
+impl Extra {
+    pub const ALL: [Extra; 2] = [Extra::VerticalSpace, Extra::Laser];
+
+    /// Short id, remembered as "more.tool" and used in "win.tool::<id>".
+    pub fn id(self) -> &'static str {
+        match self {
+            Extra::VerticalSpace => "verticalspace",
+            Extra::Laser => "laser",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Extra> {
+        Extra::ALL.into_iter().find(|t| t.id() == id)
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Extra::VerticalSpace => "pen-tools-verticalspace-symbolic",
+            Extra::Laser => "pen-tools-laser-symbolic",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Extra::VerticalSpace => "Vertical space",
+            Extra::Laser => "Laser pointer",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Extra::VerticalSpace => {
+                "Drag down to make room between lines (everything below moves), up to close it"
+            }
+            Extra::Laser => "Point at things: the red trail fades after a moment",
+        }
+    }
+
+    fn style(self) -> ToolStyle {
+        match self {
+            Extra::VerticalSpace => ToolStyle::VerticalSpace,
+            Extra::Laser => ToolStyle::Laser,
         }
     }
 }
@@ -106,6 +169,16 @@ const HIGHLIGHTER_COLORS: [(f64, f64, f64); 5] = [
     (1.0, 0.55, 0.80),
     (1.0, 0.70, 0.25),
 ];
+/// Underline / strike-through colors: red, blue, black, green.
+const TEXT_LINE_COLORS: [(f64, f64, f64); 4] = [
+    (0.88, 0.11, 0.14),
+    (0.13, 0.40, 0.85),
+    (0.0, 0.0, 0.0),
+    (0.15, 0.65, 0.35),
+];
+/// Width of the line while drawing an underline or strike-through; it
+/// becomes a line as thick as the text needs when you lift the pen.
+const TEXT_LINE_DRAWING_WIDTH: f64 = 2.0;
 /// Width choices of a tool, in px at 100 % zoom: four quick presets (the
 /// second is used when nothing is remembered yet) and the range of the
 /// slider and number box.
@@ -347,6 +420,10 @@ fn same_color(a: Color, b: Color) -> bool {
 pub struct Toolbar {
     pub widget: gtk4::Box,
     pub tools: adw::ToggleGroup,
+    /// The choice behind "More tools" (vertical space, laser).
+    pub extras: adw::ToggleGroup,
+    /// The highlighter's tips that say how snapping works.
+    snap_hints: SnapHints,
     target: Target,
     choices: Choices,
 }
@@ -357,15 +434,21 @@ pub fn build(target: &Target, choices: &Choices) -> Toolbar {
         .transition_type(gtk4::StackTransitionType::Crossfade)
         .hhomogeneous(false)
         .build();
-    options.add_named(&brush_options(target, choices, false), Some(Tool::Pen.id()));
+    let snap_hints = SnapHints::default();
     options.add_named(
-        &brush_options(target, choices, true),
+        &brush_options(target, choices, false, &snap_hints),
+        Some(Tool::Pen.id()),
+    );
+    options.add_named(
+        &brush_options(target, choices, true, &snap_hints),
         Some(Tool::Highlighter.id()),
     );
     options.add_named(&eraser_options(target, choices), Some(Tool::Eraser.id()));
     options.add_named(&select_options(target, choices), Some(Tool::Select.id()));
     options.add_named(&shape_options(target, choices), Some(Tool::Shapes.id()));
     options.add_named(&text_options(target, choices), Some(Tool::Text.id()));
+    let (more, extras) = more_options(target, choices);
+    options.add_named(&more, Some(Tool::More.id()));
 
     // The tool buttons. The tool you used last is chosen at start.
     let items: Vec<_> = Tool::ALL
@@ -390,6 +473,19 @@ pub fn build(target: &Target, choices: &Choices) -> Toolbar {
         ),
     );
     tools.add_css_class("round");
+    // "More tools" shows the extra tool chosen in its options.
+    let show_extra = glib::clone!(
+        #[weak]
+        tools,
+        move |extras: &adw::ToggleGroup| {
+            let extra = extras.active_name().as_deref().and_then(Extra::from_id);
+            if let (Some(extra), Some(toggle)) = (extra, tools.toggle_by_name(Tool::More.id())) {
+                toggle.set_icon_name(Some(extra.icon()));
+            }
+        }
+    );
+    show_extra(&extras);
+    extras.connect_active_name_notify(show_extra);
 
     let bar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -416,12 +512,43 @@ pub fn build(target: &Target, choices: &Choices) -> Toolbar {
     Toolbar {
         widget: bar,
         tools,
+        extras,
+        snap_hints,
         target: target.clone(),
         choices: choices.clone(),
     }
 }
 
+/// The highlighter's tips on snapping: (label, for underline/strike).
+type SnapHints = Rc<RefCell<Vec<(gtk4::Label, bool)>>>;
+
+/// The tip for the highlighter (`line`: underline/strike-through).
+fn snap_hint(snap: TextSnap, line: bool) -> &'static str {
+    match (snap, line) {
+        (TextSnap::Automatic, false) => {
+            "Snaps to PDF text · hold Alt to draw freely, Shift for a straight line"
+        }
+        (TextSnap::Automatic, true) => "Draw along PDF text to mark it · hold Alt to draw freely",
+        (TextSnap::WithShift, false) => "Hold Shift to snap to PDF text (and draw straight)",
+        (TextSnap::WithShift, true) => "Hold Shift and draw along PDF text to mark it",
+    }
+}
+
 impl Toolbar {
+    /// When the highlighter snaps to PDF text (Preferences).
+    pub fn set_text_snap(&self, snap: TextSnap) {
+        self.target
+            .engine_config()
+            .write()
+            .pens_config
+            .brush_config
+            .text_snap = snap;
+        for (label, line) in self.snap_hints.borrow().iter() {
+            label.set_label(snap_hint(snap, *line));
+            label.set_tooltip_text(Some(snap_hint(snap, *line)));
+        }
+    }
+
     /// Work on `canvas` from now on (its tab was chosen), with the tool
     /// that is chosen in the bar.
     pub fn show_on(&self, canvas: &InkCanvas) {
@@ -510,6 +637,20 @@ fn set_tool(target: &Target, tool: Tool, choices: &Choices) {
         Tool::Select => PenStyle::Selector,
         Tool::Shapes => PenStyle::Shaper,
         Tool::Text => PenStyle::Typewriter,
+        Tool::More => {
+            let extra = choices
+                .get("more.tool")
+                .as_deref()
+                .and_then(Extra::from_id)
+                .unwrap_or(Extra::VerticalSpace);
+            target
+                .engine_config()
+                .write()
+                .pens_config
+                .tools_config
+                .style = extra.style();
+            PenStyle::Tools
+        }
     };
     if let Some(canvas) = target.canvas() {
         let flags = canvas.engine_mut().change_pen_style(pen_style);
@@ -555,7 +696,12 @@ fn change_brush(target: &Target, highlighter: bool, color: Option<Color>, width:
 
 /// Colors + custom color + width for the pen or the highlighter; for the
 /// pen also its stroke model, pressure curve and settings button.
-fn brush_options(target: &Target, choices: &Choices, highlighter: bool) -> gtk4::Box {
+fn brush_options(
+    target: &Target,
+    choices: &Choices,
+    highlighter: bool,
+    snap_hints: &SnapHints,
+) -> gtk4::Box {
     let (colors, widths, name): (&[_], _, _) = if highlighter {
         (&HIGHLIGHTER_COLORS, &HIGHLIGHTER_WIDTHS, "highlighter")
     } else {
@@ -563,29 +709,76 @@ fn brush_options(target: &Target, choices: &Choices, highlighter: bool) -> gtk4:
     };
 
     let row = options_row();
-    row.append(&color_palette(
+    // The highlighter's colors and width are only used while it
+    // highlights (not while it underlines or strikes through).
+    let highlighting = glib::clone!(
+        #[strong]
+        target,
+        move || {
+            !highlighter
+                || target
+                    .engine_config()
+                    .read()
+                    .pens_config
+                    .brush_config
+                    .text_mark
+                    == TextMark::Highlight
+        }
+    );
+    let highlight_row = options_row();
+    let mode = highlighter.then(|| text_mark_choice(target, choices, snap_hints));
+    if let Some((mode, lines)) = &mode {
+        row.append(mode);
+        row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+        let pages = gtk4::Stack::builder().hhomogeneous(false).build();
+        pages.add_named(&highlight_row, Some("highlight"));
+        pages.add_named(lines, Some("line"));
+        let show = glib::clone!(
+            #[weak]
+            pages,
+            move |mode: &adw::ToggleGroup| {
+                let highlight = mode.active_name().as_deref() == Some("highlight");
+                pages.set_visible_child_name(if highlight { "highlight" } else { "line" });
+            }
+        );
+        show(mode);
+        mode.connect_active_name_notify(show);
+        row.append(&pages);
+    }
+    let row_for_highlight = if highlighter { &highlight_row } else { &row };
+    row_for_highlight.append(&color_palette(
         colors,
         Some((choices, &format!("{name}.color"))),
         glib::clone!(
             #[strong]
             target,
-            move |color| change_brush(&target, highlighter, Some(color), None)
+            #[strong]
+            highlighting,
+            move |color| {
+                if highlighting() {
+                    change_brush(&target, highlighter, Some(color), None);
+                }
+            }
         ),
     ));
-    row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
-    row.append(&width_control(
+    row_for_highlight.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+    row_for_highlight.append(&width_control(
         widths,
         Some((choices, &format!("{name}.width"))),
         glib::clone!(
             #[strong]
             target,
-            move |width| change_brush(&target, highlighter, None, Some(width))
+            move |width| {
+                if highlighting() {
+                    change_brush(&target, highlighter, None, Some(width));
+                }
+            }
         ),
     ));
     if highlighter {
-        row.append(&hint(
-            "Snaps to PDF text · hold Alt to draw freely, Shift for a straight line",
-        ));
+        let tip = hint(snap_hint(TextSnap::Automatic, false));
+        snap_hints.borrow_mut().push((tip.clone(), false));
+        highlight_row.append(&tip);
     } else {
         row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
         row.append(&stroke_model(target, choices));
@@ -594,6 +787,151 @@ fn brush_options(target: &Target, choices: &Choices, highlighter: bool) -> gtk4:
         row.append(&hint("Hold Shift for a straight line"));
     }
     row
+}
+
+/// The highlighter's Highlight / Underline / Strike-through choice, and
+/// the options shown while underlining or striking through (their own
+/// colors). Underlines and strike-throughs snap to PDF text like
+/// highlights, and become solid lines on top of it.
+fn text_mark_choice(
+    target: &Target,
+    choices: &Choices,
+    snap_hints: &SnapHints,
+) -> (adw::ToggleGroup, gtk4::Box) {
+    // Highlight color and width as remembered (or the defaults).
+    let remembered = glib::clone!(
+        #[strong]
+        choices,
+        move |key: &str, default: f64| {
+            choices
+                .get(key)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        }
+    );
+    let mode = choice_group(
+        &[
+            (
+                "highlight",
+                "pen-brush-style-marker-symbolic",
+                "Highlight: color behind the text",
+            ),
+            (
+                "underline",
+                "text-mark-underline-symbolic",
+                "Underline: a line under the text",
+            ),
+            (
+                "strikethrough",
+                "text-mark-strikethrough-symbolic",
+                "Strike-through: a line through the text",
+            ),
+        ],
+        Some((choices, "highlighter.mark")),
+        glib::clone!(
+            #[strong]
+            target,
+            #[strong]
+            choices,
+            move |id| {
+                let mark = match id {
+                    "underline" => TextMark::Underline,
+                    "strikethrough" => TextMark::StrikeThrough,
+                    _ => TextMark::Highlight,
+                };
+                let (color, width) = if mark == TextMark::Highlight {
+                    (
+                        choices.get("highlighter.color"),
+                        remembered("highlighter.width", HIGHLIGHTER_WIDTHS.presets[1]),
+                    )
+                } else {
+                    (choices.get("textline.color"), TEXT_LINE_DRAWING_WIDTH)
+                };
+                let default = if mark == TextMark::Highlight {
+                    HIGHLIGHTER_COLORS[0]
+                } else {
+                    TEXT_LINE_COLORS[0]
+                };
+                let color = color
+                    .as_deref()
+                    .and_then(color_from_hex)
+                    .unwrap_or(rgb(default));
+                target
+                    .engine_config()
+                    .write()
+                    .pens_config
+                    .brush_config
+                    .text_mark = mark;
+                change_brush(&target, true, Some(color), Some(width));
+            }
+        ),
+    );
+    mode.add_css_class("round");
+
+    let lines = options_row();
+    lines.append(&color_palette(
+        &TEXT_LINE_COLORS,
+        Some((choices, "textline.color")),
+        glib::clone!(
+            #[strong]
+            target,
+            move |color| {
+                let mark = target
+                    .engine_config()
+                    .read()
+                    .pens_config
+                    .brush_config
+                    .text_mark;
+                if mark != TextMark::Highlight {
+                    change_brush(&target, true, Some(color), None);
+                }
+            }
+        ),
+    ));
+    let tip = hint(snap_hint(TextSnap::Automatic, true));
+    snap_hints.borrow_mut().push((tip.clone(), true));
+    lines.append(&tip);
+    (mode, lines)
+}
+
+/// The options of "More tools": which tool it is (vertical space, laser),
+/// with a word on how to use it.
+fn more_options(target: &Target, choices: &Choices) -> (gtk4::Box, adw::ToggleGroup) {
+    let row = options_row();
+    let about = hint("");
+    let items: Vec<_> = Extra::ALL
+        .iter()
+        .map(|t| (t.id(), t.icon(), t.name()))
+        .collect();
+    let extras = choice_group(
+        &items,
+        Some((choices, "more.tool")),
+        glib::clone!(
+            #[strong]
+            target,
+            #[weak]
+            about,
+            move |id| {
+                let Some(extra) = Extra::from_id(id) else {
+                    return;
+                };
+                about.set_label(extra.about());
+                about.set_tooltip_text(Some(extra.about()));
+                // The engine reads this at every pen event, so it applies
+                // at once when "More tools" is the tool in use.
+                target
+                    .engine_config()
+                    .write()
+                    .pens_config
+                    .tools_config
+                    .style = extra.style();
+            }
+        ),
+    );
+    extras.add_css_class("round");
+    row.append(&extras);
+    row.append(&about);
+    (row, extras)
 }
 
 /// "Modeled ▾": how the pen turns its movement into a line. The
@@ -1660,6 +1998,141 @@ mod tests {
                 brush.solid_options.pressure_curve,
                 PressureCurve::Linear
             ));
+        });
+    }
+
+    /// The toggle group (anywhere in `widget`) that has a toggle `name`.
+    fn group_with(widget: &gtk4::Widget, name: &str) -> Option<adw::ToggleGroup> {
+        if let Some(group) = widget.downcast_ref::<adw::ToggleGroup>()
+            && group.toggle_by_name(name).is_some()
+        {
+            return Some(group.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            if let Some(found) = group_with(&c, name) {
+                return Some(found);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+
+    #[test]
+    fn more_tools_and_underlining() {
+        gtk4::test_synced(|| {
+            crate::fonts::register(&crate::data_dir().join("fonts"));
+            let blue = color_to_hex(rgb(TEXT_LINE_COLORS[1]));
+            let stored: BTreeMap<String, String> = [
+                ("more.tool", "laser"),
+                ("highlighter.mark", "underline"),
+                ("textline.color", blue.as_str()),
+                ("highlighter.color", "#336699ff"),
+                ("highlighter.width", "22"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+            let choices = Choices::new(stored, |_| {});
+            let canvas = InkCanvas::new();
+            let toolbar = build(&Target::new(canvas.engine_config()), &choices);
+            toolbar.show_on(&canvas);
+            let brush = || {
+                canvas
+                    .engine_config()
+                    .read()
+                    .pens_config
+                    .brush_config
+                    .clone()
+            };
+            let tool_style = || canvas.engine_config().read().pens_config.tools_config.style;
+
+            // Underlining: its own color, a thin line while drawing.
+            assert_eq!(brush().text_mark, TextMark::Underline);
+            let marker = brush().marker_options;
+            assert!(same_color(
+                marker.stroke_color.unwrap(),
+                rgb(TEXT_LINE_COLORS[1])
+            ));
+            assert_eq!(marker.stroke_width, TEXT_LINE_DRAWING_WIDTH);
+            // Back to highlighting: the highlight color and width return.
+            let mode = group_with(toolbar.widget.upcast_ref(), "strikethrough").unwrap();
+            mode.set_active_name(Some("highlight"));
+            assert_eq!(brush().text_mark, TextMark::Highlight);
+            let marker = brush().marker_options;
+            assert!(same_color(
+                marker.stroke_color.unwrap(),
+                Color::new(0.2, 0.4, 0.6, 1.0)
+            ));
+            assert_eq!(marker.stroke_width, 22.0);
+            assert_eq!(
+                choices.get("highlighter.mark").as_deref(),
+                Some("highlight")
+            );
+
+            // "More tools" is the remembered laser, and shows its icon.
+            assert_eq!(tool_style(), ToolStyle::Laser);
+            let more = toolbar.tools.toggle_by_name("more").unwrap();
+            assert_eq!(more.icon_name().as_deref(), Some(Extra::Laser.icon()));
+            toolbar.tools.set_active_name(Some("more"));
+            assert!(matches!(
+                canvas.engine_ref().current_pen_style_w_override(),
+                PenStyle::Tools
+            ));
+            toolbar.extras.set_active_name(Some("verticalspace"));
+            assert_eq!(tool_style(), ToolStyle::VerticalSpace);
+            assert_eq!(
+                more.icon_name().as_deref(),
+                Some(Extra::VerticalSpace.icon())
+            );
+            assert_eq!(choices.get("more.tool").as_deref(), Some("verticalspace"));
+        });
+    }
+
+    #[test]
+    fn vertical_space_moves_the_writing_below_and_the_laser_leaves_nothing() {
+        use crate::testutil::draw_stroke;
+        gtk4::test_synced(|| {
+            let canvas = InkCanvas::new();
+            let toolbar = build(&Target::new(canvas.engine_config()), &Choices::default());
+            toolbar.show_on(&canvas);
+            let mut engine = canvas.engine_mut();
+            draw_stroke(&mut engine, &[(100.0, 100.0), (300.0, 100.0)]);
+            draw_stroke(&mut engine, &[(100.0, 400.0), (300.0, 400.0)]);
+            let tops = |engine: &vesper_engine::Engine| -> Vec<f64> {
+                let mut tops: Vec<f64> = engine
+                    .extract_document_content()
+                    .strokes
+                    .iter()
+                    .map(|s| vesper_compose::shapes::Shapeable::bounds(&**s).mins.y)
+                    .collect();
+                tops.sort_by(f64::total_cmp);
+                tops
+            };
+            let before = tops(&engine);
+            drop(engine);
+
+            // Drag down 100 from between the two lines.
+            toolbar.tools.set_active_name(Some("more"));
+            toolbar.extras.set_active_name(Some("verticalspace"));
+            let mut engine = canvas.engine_mut();
+            draw_stroke(&mut engine, &[(200.0, 250.0), (200.0, 350.0)]);
+            let after = tops(&engine);
+            assert_eq!(after.len(), 2);
+            assert!((after[0] - before[0]).abs() < 0.5, "above stays: {after:?}");
+            // (The test's last step is the pen lifting, which doesn't move.)
+            let moved = after[1] - before[1];
+            assert!((90.0..=100.5).contains(&moved), "below moves: {after:?}");
+            drop(engine);
+
+            toolbar.extras.set_active_name(Some("laser"));
+            let mut engine = canvas.engine_mut();
+            draw_stroke(&mut engine, &[(100.0, 600.0), (300.0, 650.0)]);
+            assert_eq!(
+                tops(&engine).len(),
+                2,
+                "the laser draws nothing into the note"
+            );
         });
     }
 

@@ -33,6 +33,10 @@ pub struct Settings {
     pub dark_pages: DarkPages,
     /// The pen's pointer over the page.
     pub pen_pointer: PenPointer,
+    /// When the highlighter snaps to PDF text.
+    pub highlight_snap: HighlightSnap,
+    /// How GTK draws the window (applies at the next start).
+    pub renderer: Renderer,
     /// A finger on a touch screen draws (`false`: it scrolls and zooms).
     pub touch_draws: bool,
     /// Save notes that have a file automatically …
@@ -61,6 +65,8 @@ impl Default for Settings {
             theme_file: String::new(),
             dark_pages: DarkPages::Off,
             pen_pointer: PenPointer::Dot,
+            highlight_snap: HighlightSnap::Automatic,
+            renderer: Renderer::Automatic,
             touch_draws: false,
             autosave: true,
             autosave_secs: 30,
@@ -90,6 +96,61 @@ pub enum DarkPages {
     On,
     /// When the app looks dark.
     WithDarkStyle,
+}
+
+/// How GTK draws the window: its `GSK_RENDERER`. Chosen before GTK
+/// starts, so a change applies when Vesper starts again. Starting Vesper
+/// with `GSK_RENDERER=…` set still wins.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Renderer {
+    /// OpenGL with NVIDIA's own driver on Linux (GTK's Vulkan renderer left
+    /// bits of old text on screen there); otherwise GTK's choice.
+    #[default]
+    Automatic,
+    OpenGl,
+    Vulkan,
+    /// Drawn by the processor, without the graphics card (slow; for
+    /// trouble with the graphics driver).
+    Software,
+}
+
+impl Renderer {
+    /// The `GSK_RENDERER` value, or `None` for GTK's own choice.
+    pub fn gsk_name(self) -> Option<&'static str> {
+        match self {
+            Renderer::Automatic => nvidia_driver().then_some("gl"),
+            Renderer::OpenGl => Some("gl"),
+            Renderer::Vulkan => Some("vulkan"),
+            Renderer::Software => Some("cairo"),
+        }
+    }
+}
+
+/// Whether NVIDIA's own (not the open Nouveau) driver is loaded.
+fn nvidia_driver() -> bool {
+    cfg!(target_os = "linux") && std::path::Path::new("/proc/driver/nvidia/version").exists()
+}
+
+/// When the highlighter (also underline, strike-through) snaps to PDF text.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HighlightSnap {
+    /// Over text it snaps; hold Alt to draw freely.
+    #[default]
+    Automatic,
+    /// Free unless Shift is held (Shift also draws it straight).
+    WithShift,
+}
+
+impl HighlightSnap {
+    pub fn engine(self) -> vesper_engine::pens::pensconfig::brushconfig::TextSnap {
+        use vesper_engine::pens::pensconfig::brushconfig::TextSnap;
+        match self {
+            HighlightSnap::Automatic => TextSnap::Automatic,
+            HighlightSnap::WithShift => TextSnap::WithShift,
+        }
+    }
 }
 
 /// What the pen (stylus) shows over the page with the pen, highlighter
@@ -160,6 +221,24 @@ impl Settings {
 mod tests {
     use super::*;
     use vesper_engine::document::Layout;
+
+    #[test]
+    fn the_renderer_choice_becomes_gsk_renderer() {
+        assert_eq!(Renderer::OpenGl.gsk_name(), Some("gl"));
+        assert_eq!(Renderer::Vulkan.gsk_name(), Some("vulkan"));
+        assert_eq!(Renderer::Software.gsk_name(), Some("cairo"));
+        // Automatic: OpenGL only with NVIDIA's driver.
+        assert_eq!(Renderer::Automatic.gsk_name().is_some(), nvidia_driver());
+        // Stored by name; older settings files without it use Automatic.
+        let json = serde_json::to_string(&Settings {
+            renderer: Renderer::Vulkan,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(json.contains("\"renderer\":\"vulkan\""), "{json}");
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.renderer, Renderer::Automatic);
+    }
 
     #[test]
     fn save_and_load_roundtrip() {

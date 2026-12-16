@@ -493,15 +493,13 @@ impl StrokeStore {
                 let stroke = self.stroke_components.get(key)?;
                 let stroke_bounds = stroke.bounds();
 
-                if path_polygon.contains(&crate::utils::p2d_aabb_to_geo_polygon(stroke_bounds)) {
+                if lasso_holds(&path_polygon, stroke_bounds) {
                     return Some(key);
                 } else if path_polygon
                     .intersects(&crate::utils::p2d_aabb_to_geo_polygon(stroke_bounds))
                 {
                     for &hitbox_elem in stroke.hitboxes().iter() {
-                        if !path_polygon
-                            .contains(&crate::utils::p2d_aabb_to_geo_polygon(hitbox_elem))
-                        {
+                        if !lasso_holds(&path_polygon, hitbox_elem) {
                             return None;
                         }
                     }
@@ -760,5 +758,56 @@ impl StrokeStore {
                 key
             })
             .collect()
+    }
+}
+
+/// Vesper: whether the lasso holds a box: all four corners are inside it.
+/// A plain point-in-polygon test, also right for a lasso that crosses
+/// itself (and for flat boxes, e.g. of a level line), where `geo`'s
+/// polygon-in-polygon test is undefined (and warns) and much slower.
+fn lasso_holds(lasso: &geo::Polygon<f64>, aabb: Aabb) -> bool {
+    [
+        (aabb.mins.x, aabb.mins.y),
+        (aabb.maxs.x, aabb.mins.y),
+        (aabb.maxs.x, aabb.maxs.y),
+        (aabb.mins.x, aabb.maxs.y),
+    ]
+    .into_iter()
+    .all(|(x, y)| lasso.contains(&geo::Coord { x, y }))
+}
+
+#[cfg(test)]
+mod lasso_tests {
+    use super::*;
+
+    fn polygon(points: &[(f64, f64)]) -> geo::Polygon<f64> {
+        let coords: Vec<geo::Coord<f64>> =
+            points.iter().map(|&(x, y)| geo::Coord { x, y }).collect();
+        geo::Polygon::new(coords.into(), vec![])
+    }
+    fn aabb(x0: f64, y0: f64, x1: f64, y1: f64) -> Aabb {
+        Aabb::new(na::point![x0, y0], na::point![x1, y1])
+    }
+
+    #[test]
+    fn the_lasso_holds_boxes_inside_it() {
+        let square = polygon(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]);
+        assert!(lasso_holds(&square, aabb(10.0, 10.0, 50.0, 50.0)));
+        // A flat box (a level line) inside.
+        assert!(lasso_holds(&square, aabb(10.0, 40.0, 90.0, 40.0)));
+        // Partly outside, or outside.
+        assert!(!lasso_holds(&square, aabb(50.0, 50.0, 150.0, 60.0)));
+        assert!(!lasso_holds(&square, aabb(200.0, 200.0, 210.0, 210.0)));
+    }
+
+    #[test]
+    fn a_lasso_that_crosses_itself_still_works() {
+        // A figure 8: two loops, left (0..100) and right (100..200).
+        let eight = polygon(&[(0.0, 0.0), (200.0, 100.0), (200.0, 0.0), (0.0, 100.0)]);
+        // Inside the left loop (near its outer edge), and the right one.
+        assert!(lasso_holds(&eight, aabb(5.0, 45.0, 15.0, 55.0)));
+        assert!(lasso_holds(&eight, aabb(185.0, 45.0, 195.0, 55.0)));
+        // Above the crossing, outside both loops.
+        assert!(!lasso_holds(&eight, aabb(95.0, 5.0, 105.0, 10.0)));
     }
 }

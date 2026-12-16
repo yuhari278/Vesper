@@ -111,10 +111,19 @@ impl Camera {
             (maxs.y - self.size.y).max(mins.y)
         ];
 
-        self.offset = na::vector![
-            offset.x.clamp(mins.x, offset_maxs.x),
-            offset.y.clamp(mins.y, offset_maxs.y)
-        ];
+        let mut x = offset.x.clamp(mins.x, offset_maxs.x);
+        // Vesper: pages narrower than the view stay in its middle sideways,
+        // whatever the window size or zoom (Rnote centred them only when
+        // the window opened, then pinned them to the left).
+        let total_zoom = self.total_zoom();
+        if matches!(
+            doc.config.layout,
+            Layout::FixedSize | Layout::ContinuousVertical
+        ) && doc.width * total_zoom <= self.size.x
+        {
+            x = (doc.x + doc.width * 0.5) * total_zoom - self.size.x * 0.5;
+        }
+        self.offset = na::vector![x, offset.y.clamp(mins.y, offset_maxs.y)];
 
         widget_flags.view_modified = true;
         widget_flags
@@ -412,5 +421,41 @@ mod tests {
 
         assert_relative_eq!(viewport.mins, mins);
         assert_relative_eq!(viewport.maxs, maxs);
+    }
+}
+
+#[cfg(test)]
+mod centring_tests {
+    use super::*;
+
+    fn doc_with(layout: Layout) -> Document {
+        let mut doc = Document::default();
+        doc.config.layout = layout;
+        doc.x = 0.0;
+        doc.y = 0.0;
+        doc.width = 800.0;
+        doc.height = 3000.0;
+        doc
+    }
+
+    #[test]
+    fn pages_narrower_than_the_view_stay_in_its_middle() {
+        let doc = doc_with(Layout::ContinuousVertical);
+        let mut camera = Camera::default().with_zoom(1.0);
+        // A wide window: the page is in the middle, wherever we scroll.
+        let _ = camera.set_size(na::vector![2000.0, 1000.0]);
+        let _ = camera.set_offset(na::vector![-500.0, 300.0], &doc);
+        assert_eq!(camera.offset(), na::vector![-600.0, 300.0]);
+        let _ = camera.set_offset(na::vector![0.0, 300.0], &doc);
+        assert_eq!(camera.offset().x, -600.0);
+        // Zoomed in wider than the window: you can scroll sideways again.
+        let camera = &mut camera.clone().with_zoom(4.0);
+        let _ = camera.set_offset(na::vector![1000.0, 0.0], &doc);
+        assert_eq!(camera.offset().x, 1000.0);
+        // The infinite canvas isn't centred.
+        let mut camera = Camera::default().with_zoom(1.0);
+        let _ = camera.set_size(na::vector![2000.0, 1000.0]);
+        let _ = camera.set_offset(na::vector![0.0, 0.0], &doc_with(Layout::Infinite));
+        assert_eq!(camera.offset().x, 0.0);
     }
 }

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Strike-through: a letter S with a line through it -->
+  <path d="M11.5 3.5 C10.5 1.8 5 1.5 5 4.6 C5 6.2 6.6 6.9 8 7.2 M4.5 12.5 C5.5 14.2 11 14.5 11 11.4 C11 10.5 10.6 9.9 10 9.5"
+        fill="none" stroke="#222" stroke-width="1.6" stroke-linecap="round"/>
+  <rect x="1.5" y="7.6" width="13" height="1.6" rx="0.6" fill="#222"/>
+</svg>

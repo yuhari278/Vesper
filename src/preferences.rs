@@ -1,7 +1,7 @@
 //! The Preferences window (menu → Preferences, Ctrl+,): look, touch screen,
 //! autosave and keyboard shortcuts. Every change applies and is saved at once.
 
-use crate::settings::{DarkPages, PenPointer, Theme};
+use crate::settings::{DarkPages, HighlightSnap, PenPointer, Renderer, Theme};
 use crate::shortcuts::{self, Shortcut};
 use crate::window::State;
 use adw::prelude::*;
@@ -130,6 +130,36 @@ fn general_page(state: &State) -> adw::PreferencesPage {
     look.add(&pointer);
     page.add(&look);
 
+    let pens = adw::PreferencesGroup::builder()
+        .title("Highlighter")
+        .build();
+    const SNAPS: [(HighlightSnap, &str); 2] = [
+        (HighlightSnap::Automatic, "Automatic"),
+        (HighlightSnap::WithShift, "With Shift"),
+    ];
+    let snap = adw::ComboRow::builder()
+        .title("Snap to PDF text")
+        .subtitle("Automatic: Alt draws freely. With Shift: only while it’s held, drawn straight")
+        .model(&gtk4::StringList::new(&SNAPS.map(|t| t.1)))
+        .selected(
+            SNAPS
+                .iter()
+                .position(|t| t.0 == settings.highlight_snap)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    snap.connect_selected_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            let setting = SNAPS[row.selected() as usize % SNAPS.len()].0;
+            state.toolbar.set_text_snap(setting.engine());
+            change(&state, |s| s.highlight_snap = setting);
+        }
+    ));
+    pens.add(&snap);
+    page.add(&pens);
+
     // Text from Rnote
     let text = adw::PreferencesGroup::builder()
         .title("Text in Rnote notes")
@@ -230,6 +260,39 @@ fn general_page(state: &State) -> adw::PreferencesPage {
     saving.add(&autosave);
     saving.add(&every);
     page.add(&saving);
+
+    // Graphics
+    let graphics = adw::PreferencesGroup::builder()
+        .title("Graphics")
+        .description("Takes effect when Vesper starts again.")
+        .build();
+    const RENDERERS: [(Renderer, &str); 4] = [
+        (Renderer::Automatic, "Automatic"),
+        (Renderer::OpenGl, "OpenGL"),
+        (Renderer::Vulkan, "Vulkan"),
+        (Renderer::Software, "Software"),
+    ];
+    let renderer = adw::ComboRow::builder()
+        .title("Renderer")
+        .subtitle("How the window is drawn. Automatic: OpenGL with NVIDIA’s driver, otherwise GTK’s choice. Software: without the graphics card (slow)")
+        .model(&gtk4::StringList::new(&RENDERERS.map(|t| t.1)))
+        .selected(
+            RENDERERS
+                .iter()
+                .position(|t| t.0 == settings.renderer)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    renderer.connect_selected_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            let setting = RENDERERS[row.selected() as usize % RENDERERS.len()].0;
+            change(&state, |s| s.renderer = setting);
+        }
+    ));
+    graphics.add(&renderer);
+    page.add(&graphics);
     page
 }
 
