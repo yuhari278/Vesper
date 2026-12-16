@@ -113,10 +113,12 @@ pub fn home() -> std::path::PathBuf {
     .clone()
 }
 
-/// Run the app's main loop until `done()` (or 5 s pass). Returns `done()`.
+/// Run the app's main loop until `done()` (or 30 s pass). Returns `done()`.
+/// It returns as soon as `done()`; the long limit is for a busy computer
+/// (5 s was too short while other builds ran, and a save then "failed").
 pub fn run_until(done: impl Fn() -> bool) -> bool {
     let context = gtk4::glib::MainContext::default();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < end {
         while context.iteration(false) {}
         if done() {
