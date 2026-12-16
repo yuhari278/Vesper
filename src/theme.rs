@@ -41,13 +41,13 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
-/// Apply all look settings (at start).
-pub fn apply_all(settings: &Settings, canvas: &InkCanvas) {
+/// Apply the app's look settings (at start). Each note's canvas gets
+/// dark pages when its tab is made (`tabs::add`).
+pub fn apply_all(settings: &Settings) {
     install_base_css();
     apply_style(settings.theme);
     apply_accent(settings.accent.as_deref());
     apply_theme_file(&settings.theme_file);
-    apply_dark_pages(canvas, settings.dark_pages);
 }
 
 /// Light, dark or like the system.

@@ -871,4 +871,24 @@ impl Engine {
         self.penholder
             .current_pen_style_w_override(&engine_view!(self))
     }
+
+    /// Vesper: make the pen in use match the pen style in the config.
+    /// Several engines can share one config (one per tab), and the style is
+    /// kept in the config, so another engine may have changed it since this
+    /// one was used. Like choosing another tool, this deselects.
+    pub fn sync_pen_with_config(&mut self) -> WidgetFlags {
+        use crate::pens::PenBehaviour;
+        let wanted = self.current_pen_style_w_override();
+        if self.penholder.current_pen_ref().style() == wanted {
+            return WidgetFlags::default();
+        }
+        let selected = self.store.selection_keys_as_rendered();
+        self.store.set_selected_keys(&selected, false);
+        let mut flags = self
+            .penholder
+            .reinstall_pen_current_style(&mut engine_view_mut!(self));
+        flags.redraw = true;
+        flags.refresh_ui = true;
+        flags
+    }
 }

@@ -3,11 +3,13 @@
 //! ```text
 //! ┌ sidebar ─────┬ header: ☰ ↶ ↷   • Title          ⚙page  ☰menu  100% ┐
 //! │ Recent       ├ tool bar: pen / highlighter / eraser / select …     ┤
-//! │ Notes folder │ canvas                                              │
+//! │ Notes folder ├ tabs (with 2 or more notes open)                    ┤
+//! │              │ canvas of the chosen tab                            │
 //! └──────────────┴─────────────────────────────────────────────────────┘
 //! ```
 //! Everything the menus, sidebar and timers need is kept in one shared
-//! `AppState` (passed around as `State = Rc<AppState>`).
+//! `AppState` (passed around as `State = Rc<AppState>`). Each open note
+//! has its own tab and canvas (`tabs.rs`).
 
 use crate::canvas::InkCanvas;
 use crate::document;
@@ -15,55 +17,86 @@ use crate::imexport;
 use crate::pagesettings::PageSettings;
 use crate::settings::Settings;
 use crate::sidebar::Sidebar;
+use crate::tabs::{self, NoteRef};
 use adw::prelude::*;
 use gtk4::{gio, glib};
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use vesper_engine::document::DocumentConfig;
 
 pub struct AppState {
     pub window: adw::ApplicationWindow,
-    pub canvas: InkCanvas,
     pub toasts: adw::ToastOverlay,
-    /// Note name, its folder, and "•" while there are unsaved changes.
+    /// The open notes, one per tab (see `tabs.rs`).
+    pub tab_view: adw::TabView,
+    pub notes: RefCell<Vec<NoteRef>>,
+    /// The note's name, its folder, and "•" while there are unsaved changes.
     title: gtk4::Label,
     subtitle: gtk4::Label,
     modified_dot: gtk4::Label,
     pub settings: Rc<RefCell<Settings>>,
     pub sidebar: Sidebar,
     pub page_settings: PageSettings,
-    /// A save is running (prevents two saves at once).
-    pub busy: Cell<bool>,
     /// The user agreed to close (after saving / discarding).
-    close_confirmed: Cell<bool>,
-    /// Tool buttons and undo/redo, whose tooltips show their shortcuts.
-    tools: adw::ToggleGroup,
+    pub close_confirmed: Cell<bool>,
+    /// The tabs of last time are open again; from now on, which tabs are
+    /// open is remembered (see `tabs::remember`).
+    pub tabs_restored: Cell<bool>,
+    /// The tool bar, and what it works on.
+    pub toolbar: crate::tools::Toolbar,
+    pub toolbar_target: crate::tools::Target,
+    /// Undo/redo (enabled when the shown note can) and their buttons,
+    /// whose tooltips show their shortcuts.
+    pub undo: gio::SimpleAction,
+    pub redo: gio::SimpleAction,
     undo_button: gtk4::Button,
     redo_button: gtk4::Button,
+    /// Shows the zoom level; clicking it resets to 100 %.
+    pub zoom_button: gtk4::Button,
     /// The autosave timer (restarted when its settings change).
     autosave: RefCell<Option<glib::SourceId>>,
-    /// The note's file as Vesper last read or wrote it, to notice when
-    /// another program (e.g. sync) replaced it. See `versions.rs`.
-    pub disk_stamp: Cell<Option<crate::versions::FileStamp>>,
-    /// That replaced file was already pointed out to you.
-    pub warned_stamp: Cell<Option<crate::versions::FileStamp>>,
-    /// Watches the note's file for such changes.
-    pub file_monitor: RefCell<Option<gio::FileMonitor>>,
-    /// For a note imported from Rnote and not saved yet: where Save
-    /// suggests putting it (next to the `.rnote`, as `.vspr`).
-    pub import_name: RefCell<Option<PathBuf>>,
-    /// Ink replay and its bar at the bottom.
-    pub replay: Rc<crate::replay::Replay>,
+}
+
+impl AppState {
+    /// The note you're looking at. There is always one: closing the last
+    /// tab starts a new note.
+    pub fn note(&self) -> NoteRef {
+        let notes = self.notes.borrow();
+        self.tab_view
+            .selected_page()
+            .and_then(|page| notes.iter().find(|n| n.page() == Some(&page)))
+            .or(notes.first())
+            .cloned()
+            .expect("there is always a tab")
+    }
+
+    /// The canvas of the note you're looking at.
+    pub fn canvas(&self) -> InkCanvas {
+        self.note().canvas.clone()
+    }
+
+    /// All open notes.
+    pub fn notes(&self) -> Vec<NoteRef> {
+        self.notes.borrow().clone()
+    }
 }
 
 pub type State = Rc<AppState>;
 
-/// Build the main window. It shows `file` if given (opened from the file
-/// manager), else the last note.
-pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::ApplicationWindow {
+/// Build the main window. It reopens the tabs of last time, plus `files`
+/// (opened from the file manager).
+pub fn build(app: &adw::Application, files: Vec<PathBuf>) -> adw::ApplicationWindow {
+    build_with_state(app, files).0
+}
+
+/// `build`, also giving the window's state (for tests).
+pub fn build_with_state(
+    app: &adw::Application,
+    files: Vec<PathBuf>,
+) -> (adw::ApplicationWindow, State) {
     let settings = Rc::new(RefCell::new(Settings::load()));
-    let canvas = InkCanvas::new();
+    let target = crate::tools::Target::new(Default::default());
     // Tool bar choices go into the settings file shortly after they change
     // (one write for a burst of changes, e.g. holding a size arrow), and
     // when the window closes.
@@ -84,20 +117,28 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
             }
         })
     };
-    let toolbar = crate::tools::build(&canvas, &choices);
+    let toolbar = crate::tools::build(&target, &choices);
     let sidebar = Sidebar::new();
+    // The page settings change the note you're looking at.
     let page_settings = PageSettings::new(
         Rc::new(glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             #[strong]
             settings,
-            move |change| apply_page_settings(&canvas, &settings, change)
+            move |change| {
+                if let Some(canvas) = target.canvas() {
+                    apply_page_settings(&canvas, &settings, change)
+                }
+            }
         )),
         Rc::new(glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |add| {
+                let Some(canvas) = target.canvas() else {
+                    return;
+                };
                 let mut flags = if add {
                     canvas.engine_mut().doc_add_page_fixed_size()
                 } else {
@@ -204,12 +245,12 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     header.pack_end(&zoom_button);
 
     // --- Layout -----------------------------------------------------------
+    let (tab_view, tab_bar) = tabs::tab_view();
     let main = adw::ToolbarView::new();
     main.add_top_bar(&header);
     main.add_top_bar(&toolbar.widget);
-    main.set_content(Some(&canvas));
-    let replay = crate::replay::Replay::new(&canvas);
-    main.add_bottom_bar(&replay.bar);
+    main.add_top_bar(&tab_bar);
+    main.set_content(Some(&tab_view));
 
     let split = adw::OverlaySplitView::builder()
         .sidebar(&sidebar.widget)
@@ -234,58 +275,72 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
 
     let state: State = Rc::new(AppState {
         window: window.clone(),
-        canvas: canvas.clone(),
         toasts,
+        tab_view,
+        notes: RefCell::new(Vec::new()),
         title,
         subtitle,
         modified_dot,
         settings,
         sidebar,
         page_settings,
-        busy: Cell::new(false),
         close_confirmed: Cell::new(false),
-        tools: toolbar.tools.clone(),
+        tabs_restored: Cell::new(false),
+        toolbar,
+        toolbar_target: target,
+        undo: gio::SimpleAction::new("undo", None),
+        redo: gio::SimpleAction::new("redo", None),
         undo_button: undo_button.clone(),
         redo_button: redo_button.clone(),
+        zoom_button,
         autosave: RefCell::new(None),
-        disk_stamp: Cell::new(None),
-        warned_stamp: Cell::new(None),
-        file_monitor: RefCell::new(None),
-        import_name: RefCell::new(None),
-        replay,
     });
+    tabs::handle_closing(&state);
+    // The first tab: a new note, replaced by the note opened at start.
+    tabs::add(&state);
 
     // --- Actions (menu items, buttons and keyboard shortcuts) -------------
     // App shortcuts reach the window before a focused text field (like the
     // font search), so Ctrl+Z/C/X/V there are passed on to the field.
-    let undo = add_action(&state, "undo", |s| {
+    connect_action(&state, &state.undo, |s| {
         if !to_text_field(s, "text.undo") {
-            s.canvas.undo()
+            s.canvas().undo()
         }
     });
-    let redo = add_action(&state, "redo", |s| {
+    connect_action(&state, &state.redo, |s| {
         if !to_text_field(s, "text.redo") {
-            s.canvas.redo()
+            s.canvas().redo()
         }
     });
-    add_action(&state, "zoom-in", |s| s.canvas.zoom_by(1.25, None));
-    add_action(&state, "zoom-out", |s| s.canvas.zoom_by(1.0 / 1.25, None));
+    add_action(&state, "zoom-in", |s| s.canvas().zoom_by(1.25, None));
+    add_action(&state, "zoom-out", |s| s.canvas().zoom_by(1.0 / 1.25, None));
     add_action(&state, "zoom-reset", |s| {
-        let current = s.canvas.engine_ref().camera.total_zoom();
-        s.canvas.zoom_by(1.0 / current, None);
+        let canvas = s.canvas();
+        let current = canvas.engine_ref().camera.total_zoom();
+        canvas.zoom_by(1.0 / current, None);
     });
-    add_action(&state, "new", |s| document::spawn(s, document::new_note));
+    add_action(&state, "new", |s| {
+        tabs::add(s);
+    });
+    add_action(&state, "close-tab", |s| {
+        if let Some(page) = s.tab_view.selected_page() {
+            s.tab_view.close_page(&page);
+        }
+    });
     add_action(&state, "open", |s| {
         document::spawn(s, document::open_dialog)
     });
+    // The note is picked when you press Save, not when the save starts.
     add_action(&state, "save", |s| {
-        document::spawn(s, async |s| {
-            document::save(s).await;
+        let note = s.note();
+        document::spawn(s, async move |s| {
+            document::save(s, note).await;
         })
     });
     add_action(&state, "save-as", |s| {
-        document::spawn(s, async |s| {
-            document::save_as(s).await;
+        let note = s.note();
+        document::spawn(s, async move |s| {
+            document::save_as(s, note).await;
         })
     });
     add_action(&state, "import", |s| {
@@ -319,17 +374,18 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
         sidebar_button.set_active(!sidebar_button.is_active())
     });
     add_action(&state, "text-bold", |s| {
-        crate::tools::toggle_text_attribute(&s.canvas, crate::tools::BOLD)
+        crate::tools::toggle_text_attribute(&s.canvas(), crate::tools::BOLD)
     });
     add_action(&state, "text-italic", |s| {
-        crate::tools::toggle_text_attribute(&s.canvas, crate::tools::ITALIC)
+        crate::tools::toggle_text_attribute(&s.canvas(), crate::tools::ITALIC)
     });
     add_action(&state, "preferences", crate::preferences::show);
     add_action(&state, "versions", document::show_versions);
     add_action(&state, "replay", |s| {
-        if s.replay.is_active() {
-            s.replay.stop();
-        } else if !s.replay.start() {
+        let replay = s.note().replay.clone();
+        if replay.is_active() {
+            replay.stop();
+        } else if !replay.start() {
             s.toasts.add_toast(adw::Toast::new(
                 "Nothing to replay yet: this note has no writing",
             ));
@@ -338,12 +394,21 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     add_action(&state, "import-rnote", |s| {
         document::spawn(s, document::import_rnote_dialog)
     });
-    undo.set_enabled(false); // nothing to undo yet
-    redo.set_enabled(false);
+    // Open a note by its path (the file manager, when Vesper is running).
+    let open_file = gio::SimpleAction::new("open-file", Some(glib::VariantTy::STRING));
+    let weak = Rc::downgrade(&state);
+    open_file.connect_activate(move |_, param| {
+        if let (Some(state), Some(path)) = (weak.upgrade(), param.and_then(|p| p.get::<String>())) {
+            document::spawn(&state, async move |s| {
+                document::open(s, path.into()).await;
+            });
+        }
+    });
+    window.add_action(&open_file);
 
     // "win.tool::pen" etc. (Ctrl+1..4) select a tool in the tool bar.
     let tool = gio::SimpleAction::new("tool", Some(glib::VariantTy::STRING));
-    let tools = toolbar.tools.clone();
+    let tools = state.toolbar.tools.clone();
     tool.connect_activate(move |_, param| {
         if let Some(name) = param.and_then(|p| p.get::<String>()) {
             tools.set_active_name(Some(&name));
@@ -362,7 +427,8 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
                 (weak.upgrade(), param.and_then(|p| p.get::<String>()))
             {
                 document::spawn(&state, async move |s| {
-                    imexport::import_file(&s, path.into(), None).await;
+                    let canvas = s.canvas();
+                    imexport::import_file(&s, &canvas, path.into(), None).await;
                 });
             }
         });
@@ -385,51 +451,24 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
         }
     });
     watch_notes_folder(&state);
-    imexport::setup_drop_target(&state);
-
-    // --- React to engine changes ------------------------------------------
-    let weak = Rc::downgrade(&state);
-    canvas.connect_ui_update(move |canvas, flags| {
-        let Some(state) = weak.upgrade() else { return };
-        if let Some(hide) = flags.hide_undo {
-            undo.set_enabled(!hide);
-        }
-        if let Some(hide) = flags.hide_redo {
-            redo.set_enabled(!hide);
-        }
-        if flags.zoomed || flags.zoomed_temporarily || flags.refresh_ui {
-            let zoom = canvas.engine_ref().camera.total_zoom();
-            zoom_button.set_label(&format!("{:.0}%", zoom * 100.0));
-        }
-        if flags.refresh_ui {
-            state
-                .page_settings
-                .refresh(&canvas.engine_ref().document.config);
-        }
-        if flags.store_modified {
-            update_title(&state);
-        }
-    });
 
     start_autosave(&state);
     apply_shortcuts(&state);
-    {
-        let settings = state.settings.borrow();
-        crate::theme::apply_all(&settings, &state.canvas);
-        state.canvas.set_touch_draws(settings.touch_draws);
-    }
+    crate::theme::apply_all(&state.settings.borrow());
     // "Dark pages when the app is dark" follows the system's light/dark.
     adw::StyleManager::default().connect_dark_notify(glib::clone!(
         #[weak]
         state,
         move |_| {
             let setting = state.settings.borrow().dark_pages;
-            crate::theme::apply_dark_pages(&state.canvas, setting);
+            for note in state.notes() {
+                crate::theme::apply_dark_pages(&note.canvas, setting);
+            }
         }
     ));
 
-    // Ask before closing if a never-saved note would be lost. This closure
-    // also keeps `state` alive for as long as the window exists.
+    // Save every note first, and ask about notes that were never saved.
+    // This closure also keeps `state` alive for as long as the window exists.
     window.connect_close_request(glib::clone!(
         #[strong]
         state,
@@ -440,7 +479,7 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
             }
             let window = window.clone();
             document::spawn(&state, async move |s| {
-                if document::ensure_saved(s.clone()).await {
+                if tabs::save_all(&s).await {
                     s.close_confirmed.set(true);
                     window.close();
                 }
@@ -449,21 +488,11 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
         }
     ));
 
-    // Open the given file, or reopen the last note like OneNote; otherwise
-    // start a new one.
-    let last = file.or_else(|| state.settings.borrow().recent_files.first().cloned());
-    document::spawn(&state, async move |s| {
-        let opened = match last.filter(|p| p.is_file()) {
-            Some(path) => document::open(s.clone(), path).await,
-            None => false,
-        };
-        if !opened {
-            document::new_note(s).await;
-        }
-    });
+    // Reopen the notes of last time, and the given files.
+    document::spawn(&state, async move |s| tabs::restore(&s, files).await);
     refresh_sidebar(&state);
 
-    window
+    (window, state)
 }
 
 /// If a text field has the keyboard focus, run its own `action` (like
@@ -481,14 +510,19 @@ fn to_text_field(state: &State, action: &str) -> bool {
 /// Create a window action `win.<name>` that runs `f`.
 fn add_action(state: &State, name: &str, f: impl Fn(&State) + 'static) -> gio::SimpleAction {
     let action = gio::SimpleAction::new(name, None);
+    connect_action(state, &action, f);
+    action
+}
+
+/// Make `action` run `f`, as a window action.
+fn connect_action(state: &State, action: &gio::SimpleAction, f: impl Fn(&State) + 'static) {
     let weak: Weak<AppState> = Rc::downgrade(state);
     action.connect_activate(move |_, _| {
         if let Some(state) = weak.upgrade() {
             f(&state);
         }
     });
-    state.window.add_action(&action);
-    action
+    state.window.add_action(action);
 }
 
 fn icon_button(icon: &str, tooltip: &str, action: &str) -> gtk4::Button {
@@ -499,37 +533,26 @@ fn icon_button(icon: &str, tooltip: &str, action: &str) -> gtk4::Button {
         .build()
 }
 
-/// Show the note's name and folder, and the "•" while there are unsaved
-/// changes. Called after every stroke, so text is only set when it differs.
-pub fn update_title(state: &State) {
-    let modified = if state.canvas.is_modified() { 1.0 } else { 0.0 };
-    state.modified_dot.set_opacity(modified);
-
-    let file = state.canvas.file();
-    let name = file
-        .as_deref()
-        .or(state.import_name.borrow().as_deref())
-        .map(document::display_name)
-        .unwrap_or_else(|| "Untitled".into());
-    let folder = file
-        .as_deref()
-        .and_then(Path::parent)
-        .map(|f| f.display().to_string())
-        .unwrap_or_default();
+/// Show the shown note's name and folder in the header, and the "•" while
+/// it has unsaved changes (see `tabs::update_title`).
+pub fn show_title(state: &State, name: &str, folder: &str, modified: bool) {
+    state
+        .modified_dot
+        .set_opacity(if modified { 1.0 } else { 0.0 });
     if state.title.label() != name {
-        state.title.set_label(&name);
+        state.title.set_label(name);
         state.window.set_title(Some(&format!("{name} – Vesper")));
     }
     if state.subtitle.label() != folder {
         state.subtitle.set_visible(!folder.is_empty());
-        state.subtitle.set_label(&folder);
+        state.subtitle.set_label(folder);
     }
 }
 
 pub fn refresh_sidebar(state: &State) {
     state
         .sidebar
-        .refresh(&state.settings.borrow(), state.canvas.file().as_deref());
+        .refresh(&state.settings.borrow(), state.canvas().file().as_deref());
 }
 
 /// Keep the sidebar's folder list up to date when files change on disk.
@@ -579,7 +602,7 @@ pub fn apply_shortcuts(state: &State) {
     };
     crate::shortcuts::apply(&app, &state.settings.borrow());
     for tool in crate::tools::Tool::ALL {
-        if let Some(toggle) = state.tools.toggle_by_name(tool.id()) {
+        if let Some(toggle) = state.toolbar.tools.toggle_by_name(tool.id()) {
             let action = format!("win.tool::{}", tool.id());
             toggle.set_tooltip(&crate::shortcuts::with_label(&app, tool.name(), &action));
         }
@@ -594,7 +617,7 @@ pub fn apply_shortcuts(state: &State) {
 }
 
 /// (Re)start saving notes that have a file every few seconds while they
-/// have changes, as set in Preferences.
+/// have changes, as set in Preferences (every tab, not only the shown one).
 pub fn start_autosave(state: &State) {
     if let Some(old) = state.autosave.take() {
         old.remove();
@@ -611,13 +634,15 @@ pub fn start_autosave(state: &State) {
         let Some(state) = weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        if state.canvas.is_modified()
-            && !state.busy.get()
-            && let Some(file) = state.canvas.file()
-        {
-            document::spawn(&state, async move |s| {
-                document::save_to(&s, &file).await;
-            });
+        for note in state.notes() {
+            if note.canvas.is_modified()
+                && !note.busy.get()
+                && let Some(file) = note.canvas.file()
+            {
+                document::spawn(&state, async move |s| {
+                    document::save_to(&s, &note, &file).await;
+                });
+            }
         }
         glib::ControlFlow::Continue
     });

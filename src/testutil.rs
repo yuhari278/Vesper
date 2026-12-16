@@ -192,3 +192,65 @@ pub fn inked(pixels: &[u8]) -> usize {
         .filter(|p| p[0] < 200 || p[1] < 200 || p[2] < 200)
         .count()
 }
+
+/// An app for a test window (each needs its own name on the session bus).
+/// Its window starts with the default tools: one test choosing the Select
+/// tool must not make another test's pen draw nothing.
+pub fn test_app() -> adw::Application {
+    use adw::prelude::*;
+    let mut settings = crate::settings::Settings::load();
+    settings.tools.clear();
+    settings.save();
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let _ = adw::init();
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let app = adw::Application::builder()
+        .application_id(format!("io.github.yuhari278.Vesper.Test{id}"))
+        .flags(gtk4::gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gtk4::gio::Cancellable::NONE).unwrap();
+    app
+}
+
+/// The first `T` inside `widget` (itself included).
+pub fn find<T: gtk4::prelude::IsA<gtk4::Widget>>(widget: &gtk4::Widget) -> Option<T> {
+    use gtk4::prelude::*;
+    if let Some(found) = widget.downcast_ref::<T>() {
+        return Some(found.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find::<T>(&c) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// The button labelled `label` inside `widget`.
+pub fn find_button(widget: &gtk4::Widget, label: &str) -> Option<gtk4::Button> {
+    use gtk4::prelude::*;
+    if let Some(button) = widget.downcast_ref::<gtk4::Button>()
+        && button.label().as_deref() == Some(label)
+    {
+        return Some(button.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find_button(&c, label) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// How many strokes the note file at `path` has.
+pub fn strokes_in_file(path: &std::path::Path) -> usize {
+    let bytes = std::fs::read(path).unwrap();
+    crate::notefile::from_bytes(&bytes)
+        .unwrap()
+        .stroke_components
+        .len()
+}

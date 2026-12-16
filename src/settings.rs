@@ -13,6 +13,10 @@ pub struct Settings {
     pub notes_folder: Option<PathBuf>,
     /// Recently opened/saved notes, newest first.
     pub recent_files: Vec<PathBuf>,
+    /// The notes that had a tab when Vesper closed, in tab order …
+    pub open_tabs: Vec<PathBuf>,
+    /// … and which of them was shown.
+    pub active_tab: usize,
     /// Page settings (layout, size, background) for new notes: the last
     /// page settings you chose.
     pub new_document: DocumentConfig,
@@ -46,6 +50,8 @@ impl Default for Settings {
         Self {
             notes_folder: None,
             recent_files: Vec::new(),
+            open_tabs: Vec::new(),
+            active_tab: 0,
             new_document: DocumentConfig::default(),
             tools: BTreeMap::new(),
             theme: Theme::System,

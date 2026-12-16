@@ -35,7 +35,7 @@ mod imp {
         pub(super) engine: RefCell<Engine>,
         /// Shared pen settings (style, colors, widths). The engine reads it
         /// live, and our toolbar writes to it.
-        pub(super) config: EngineConfigShared,
+        pub(super) config: RefCell<EngineConfigShared>,
         pub(super) ui_update: RefCell<Vec<UiUpdateFn>>,
         /// Last pointer position over the canvas (used as the zoom center).
         pub(super) pointer_pos: Cell<Option<na::Vector2<f64>>>,
@@ -82,7 +82,10 @@ mod imp {
             obj.set_overflow(gtk4::Overflow::Hidden);
 
             // Give the engine its settings.
-            let flags = self.engine.borrow_mut().install_config(&self.config);
+            let flags = self
+                .engine
+                .borrow_mut()
+                .install_config(&self.config.borrow());
             obj.handle_widget_flags(flags);
 
             input::setup_controllers(&obj);
@@ -182,6 +185,16 @@ impl InkCanvas {
         glib::Object::new()
     }
 
+    /// A canvas that uses `config` for its pen settings, so the tool bar
+    /// works the same for every open note (tabs).
+    pub fn with_config(config: &EngineConfigShared) -> Self {
+        let canvas = Self::new();
+        canvas.imp().config.replace(config.clone());
+        let flags = canvas.engine_mut().install_config(config);
+        canvas.handle_widget_flags(flags);
+        canvas
+    }
+
     /// Read access to the engine. Don't hold it across calls that may change it.
     pub fn engine_ref(&self) -> Ref<'_, Engine> {
         self.imp().engine.borrow()
@@ -212,7 +225,7 @@ impl InkCanvas {
     /// The pen settings shared with the engine. Write to it to change
     /// colors, widths and styles: `canvas.engine_config().write().pens_config...`
     pub fn engine_config(&self) -> EngineConfigShared {
-        self.imp().config.clone()
+        self.imp().config.borrow().clone()
     }
 
     /// Register a callback for refreshing buttons/labels after engine changes.

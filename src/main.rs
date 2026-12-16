@@ -2,8 +2,9 @@
 //!
 //! How the pieces fit together:
 //! - `main.rs`   starts the GTK/libadwaita application and registers keyboard shortcuts.
-//! - `window.rs` builds the main window (header bar + canvas).
-//! - `canvas/`   is the drawing surface. It owns Rnote's `Engine`, feeds it pen
+//! - `window.rs` builds the main window (header bar, tool bar, tabs).
+//! - `tabs.rs`   gives every open note its own tab and canvas.
+//! - `canvas/`   is the drawing surface. It owns the `Engine`, feeds it pen
 //!   input and asks it to draw itself.
 
 // Release builds on Windows open no console window next to the app.
@@ -26,6 +27,7 @@ mod settings;
 mod shapes_text;
 mod shortcuts;
 mod sidebar;
+mod tabs;
 #[cfg(test)]
 mod testutil;
 mod theme;
@@ -95,22 +97,34 @@ fn main() -> gtk4::glib::ExitCode {
 
     // "activate" runs when the app starts (or is launched again).
     // "open" runs instead when files are given: one window per file.
+    // "open" runs instead when files are given. Vesper has one window:
+    // the files open as tabs in it.
     app.connect_open(|app, files, _| {
-        for file in files {
-            let window = window::build(app, file.path());
-            window.present();
-            #[cfg(debug_assertions)]
-            debug_screenshot::schedule(app, &window);
+        let paths: Vec<_> = files.iter().filter_map(|f| f.path()).collect();
+        match app.active_window() {
+            Some(window) => {
+                for path in &paths {
+                    let path = path.to_string_lossy().to_variant();
+                    let _ = WidgetExt::activate_action(&window, "win.open-file", Some(&path));
+                }
+                window.present();
+            }
+            None => show_window(app, paths),
         }
     });
-    app.connect_activate(|app| {
-        let window = window::build(app, None);
-        window.present();
-        #[cfg(debug_assertions)]
-        debug_screenshot::schedule(app, &window);
+    app.connect_activate(|app| match app.active_window() {
+        Some(window) => window.present(),
+        None => show_window(app, Vec::new()),
     });
 
     app.run()
+}
+
+fn show_window(app: &adw::Application, files: Vec<std::path::PathBuf>) {
+    let window = window::build(app, files);
+    window.present();
+    #[cfg(debug_assertions)]
+    debug_screenshot::schedule(app, &window);
 }
 
 /// Vesper's folder inside `base` (the system's folder for settings or for

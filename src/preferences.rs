@@ -60,7 +60,9 @@ fn general_page(state: &State) -> adw::PreferencesPage {
             change(&state, |s| s.theme = theme);
             // "Dark pages when the app is dark" may change with it.
             let pages = state.settings.borrow().dark_pages;
-            crate::theme::apply_dark_pages(&state.canvas, pages);
+            for note in state.notes() {
+                crate::theme::apply_dark_pages(&note.canvas, pages);
+            }
         }
     ));
     look.add(&style);
@@ -88,7 +90,9 @@ fn general_page(state: &State) -> adw::PreferencesPage {
         state,
         move |row| {
             let setting = DARK_PAGES[row.selected() as usize % DARK_PAGES.len()].0;
-            crate::theme::apply_dark_pages(&state.canvas, setting);
+            for note in state.notes() {
+                crate::theme::apply_dark_pages(&note.canvas, setting);
+            }
             change(&state, |s| s.dark_pages = setting);
         }
     ));
@@ -143,7 +147,9 @@ fn general_page(state: &State) -> adw::PreferencesPage {
         #[weak]
         state,
         move |row| {
-            state.canvas.set_touch_draws(row.is_active());
+            for note in state.notes() {
+                note.canvas.set_touch_draws(row.is_active());
+            }
             change(&state, |s| s.touch_draws = row.is_active());
         }
     ));
