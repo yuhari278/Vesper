@@ -57,6 +57,7 @@ pub const ALL: &[Shortcut] = &[
     shortcut("Notes", "win.open", "Open", &["<Ctrl>o"]),
     shortcut("Notes", "win.save", "Save", &["<Ctrl>s"]),
     shortcut("Notes", "win.save-as", "Save as", &["<Ctrl><Shift>s"]),
+    shortcut("Notes", "win.close-tab", "Close tab", &["<Ctrl>w"]),
     shortcut("Notes", "win.import", "Import PDF or picture", &["<Ctrl>i"]),
     shortcut("Notes", "win.export-pdf", "Export as PDF", &["<Ctrl>e"]),
     shortcut(

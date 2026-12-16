@@ -11,7 +11,8 @@
 //! then try to borrow it and crash). That's why the engine call that starts
 //! background work and the `.await` on its result are separate statements.
 
-use crate::document::{self, default_folder, display_name, toast, write_file};
+use crate::canvas::InkCanvas;
+use crate::document::{self, default_folder, toast, write_file};
 use crate::window::State;
 use adw::prelude::*;
 use anyhow::Context;
@@ -66,21 +67,30 @@ pub async fn import_dialog(state: State) {
         .title("Import PDF or Picture")
         .filters(&filters)
         .build();
-    if let Some(folder) = default_folder(&state) {
+    // Into the note you're looking at now (even if you switch tabs while
+    // the dialog is open).
+    let canvas = state.canvas();
+    if let Some(folder) = default_folder(&state, &state.note()) {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
     if let Ok(file) = dialog.open_future(Some(&state.window)).await {
         match file.path() {
-            Some(path) => import_file(&state, path, None).await,
+            Some(path) => import_file(&state, &canvas, path, None).await,
             None => toast(&state, "Can only import files from local folders"),
         }
     }
 }
 
-/// Import the file at `path`. `at` is a point on the canvas (in screen
-/// pixels) for pictures, e.g. where it was dropped. A note is opened (a
-/// `.vspr`) or imported (an Rnote `.rnote`).
-pub async fn import_file(state: &State, path: PathBuf, at: Option<na::Vector2<f64>>) {
+/// Import the file at `path` into `canvas`'s note. `at` is a point on the
+/// canvas (in screen pixels) for pictures, e.g. where it was dropped. A
+/// note is opened in its own tab (a `.vspr`) or imported (an Rnote
+/// `.rnote`).
+pub async fn import_file(
+    state: &State,
+    canvas: &InkCanvas,
+    path: PathBuf,
+    at: Option<na::Vector2<f64>>,
+) {
     let result = async {
         let kind = kind_of(&path).context("this kind of file can't be imported")?;
         if kind == Kind::Note {
@@ -90,9 +100,9 @@ pub async fn import_file(state: &State, path: PathBuf, at: Option<na::Vector2<f6
         let (bytes, _) = gio::File::for_path(&path).load_contents_future().await?;
         let bytes = bytes.to_vec();
         match kind {
-            Kind::Pdf => import_pdf(state, bytes).await,
-            Kind::Svg => import_picture(state, bytes, true, at).await,
-            Kind::Picture => import_picture(state, bytes, false, at).await,
+            Kind::Pdf => import_pdf(state, canvas, bytes).await,
+            Kind::Svg => import_picture(canvas, bytes, true, at).await,
+            Kind::Picture => import_picture(canvas, bytes, false, at).await,
             Kind::Note => unreachable!(),
         }
     }
@@ -112,8 +122,7 @@ pub async fn import_file(state: &State, path: PathBuf, at: Option<na::Vector2<f6
 ///   one PDF page per note page (like OneNote's "printout").
 /// - Into a note **with content**: the PDF pages are added after the last
 ///   page that has something on it, as wide as the note's pages.
-async fn import_pdf(state: &State, bytes: Vec<u8>) -> anyhow::Result<()> {
-    let canvas = &state.canvas;
+async fn import_pdf(state: &State, canvas: &InkCanvas, bytes: Vec<u8>) -> anyhow::Result<()> {
     let (empty, insert_at) = pdf_placement(&canvas.engine_ref());
     {
         let config = canvas.engine_config();
@@ -156,13 +165,12 @@ fn pdf_placement(engine: &vesper_engine::Engine) -> (bool, na::Vector2<f64>) {
 /// Insert a picture (PNG, JPEG, … or SVG when `svg`). It ends up selected,
 /// so it can be moved and resized right away.
 async fn import_picture(
-    state: &State,
+    canvas: &InkCanvas,
     bytes: Vec<u8>,
     svg: bool,
     at: Option<na::Vector2<f64>>,
 ) -> anyhow::Result<()> {
-    let canvas = &state.canvas;
-    let pos = doc_position(state, at);
+    let pos = doc_position(canvas, at);
     let stroke = if svg {
         let receiver = canvas
             .engine_ref()
@@ -183,8 +191,8 @@ async fn import_picture(
 
 /// Convert a point on the canvas (screen pixels) to a point on the note.
 /// Without a point: near the top-left corner of what you're looking at.
-fn doc_position(state: &State, at: Option<na::Vector2<f64>>) -> na::Vector2<f64> {
-    let engine = state.canvas.engine_ref();
+fn doc_position(canvas: &InkCanvas, at: Option<na::Vector2<f64>>) -> na::Vector2<f64> {
+    let engine = canvas.engine_ref();
     let on_screen = at.unwrap_or(Stroke::IMPORT_OFFSET_DEFAULT);
     engine
         .camera
@@ -196,13 +204,14 @@ fn doc_position(state: &State, at: Option<na::Vector2<f64>>) -> na::Vector2<f64>
         .maxs(&na::vector![engine.document.x, engine.document.y])
 }
 
-/// Let files and pictures be dropped onto the canvas.
-pub fn setup_drop_target(state: &State) {
+/// Let files and pictures be dropped onto `canvas` (a note's tab).
+pub fn setup_drop_target(state: &State, canvas: &InkCanvas) {
     let drop = gtk4::DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
     drop.set_types(&[gdk::FileList::static_type(), gdk::Texture::static_type()]);
     let weak = std::rc::Rc::downgrade(state);
+    let weak_canvas = canvas.downgrade();
     drop.connect_drop(move |_, value, x, y| {
-        let Some(state) = weak.upgrade() else {
+        let (Some(state), Some(canvas)) = (weak.upgrade(), weak_canvas.upgrade()) else {
             return false;
         };
         let at = Some(na::vector![x, y]);
@@ -210,14 +219,14 @@ pub fn setup_drop_target(state: &State) {
             let paths: Vec<PathBuf> = files.files().iter().filter_map(|f| f.path()).collect();
             document::spawn(&state, async move |s| {
                 for path in paths {
-                    import_file(&s, path, at).await;
+                    import_file(&s, &canvas, path, at).await;
                 }
             });
             true
         } else if let Ok(texture) = value.get::<gdk::Texture>() {
             let png = texture.save_to_png_bytes().to_vec();
             document::spawn(&state, async move |s| {
-                if let Err(e) = import_picture(&s, png, false, at).await {
+                if let Err(e) = import_picture(&canvas, png, false, at).await {
                     toast(&s, &format!("Could not insert the picture: {e}"));
                 }
             });
@@ -226,7 +235,7 @@ pub fn setup_drop_target(state: &State) {
             false
         }
     });
-    state.canvas.add_controller(drop);
+    canvas.add_controller(drop);
 }
 
 // --- Copy, cut, paste ---------------------------------------------------
@@ -234,10 +243,11 @@ pub fn setup_drop_target(state: &State) {
 /// Copy (or cut, when `cut`) the selection to the clipboard. Other Vesper
 /// or Rnote windows get the strokes; other apps get a picture.
 pub async fn copy(state: State, cut: bool) {
+    let canvas = state.canvas();
     let receiver = if cut {
-        state.canvas.engine_mut().cut_clipboard_content()
+        canvas.engine_mut().cut_clipboard_content()
     } else {
-        state.canvas.engine_ref().fetch_clipboard_content()
+        canvas.engine_ref().fetch_clipboard_content()
     };
     let (content, flags) = match receiver.await {
         Ok(Ok(result)) => result,
@@ -247,7 +257,7 @@ pub async fn copy(state: State, cut: bool) {
         }
         Err(_) => return,
     };
-    state.canvas.handle_widget_flags(flags);
+    canvas.handle_widget_flags(flags);
     if content.is_empty() {
         return; // nothing selected
     }
@@ -263,15 +273,17 @@ pub async fn copy(state: State, cut: bool) {
 
 /// Paste: strokes copied in Vesper/Rnote, files, a picture, or text.
 pub async fn paste(state: State) {
+    // Into the note you're looking at when you paste.
+    let canvas = state.canvas();
     let clipboard = state.window.clipboard();
     let formats = clipboard.formats();
     let result: anyhow::Result<()> = async {
         if formats.contain_mime_type(StrokeContent::MIME_TYPE) {
             let bytes = read_clipboard(&clipboard, StrokeContent::MIME_TYPE).await?;
             let content: StrokeContent = serde_json::from_slice(&bytes)?;
-            let pos = doc_position(&state, None);
+            let pos = doc_position(&canvas, None);
             let resize = {
-                let engine = state.canvas.engine_ref();
+                let engine = canvas.engine_ref();
                 let config = &engine.document.config;
                 ImageSizeOption::ResizeImage(Resize {
                     width: config.format.width(),
@@ -282,33 +294,29 @@ pub async fn paste(state: State) {
                     respect_borders: false,
                 })
             };
-            let flags = state
-                .canvas
+            let flags = canvas
                 .engine_mut()
                 .insert_stroke_content(content, pos, resize);
-            state.canvas.handle_widget_flags(flags);
+            canvas.handle_widget_flags(flags);
         } else if formats.contains_type(gdk::FileList::static_type()) {
             let value = clipboard
                 .read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT)
                 .await?;
             let files = value.get::<gdk::FileList>()?;
             for path in files.files().iter().filter_map(|f| f.path()) {
-                import_file(&state, path, None).await;
+                import_file(&state, &canvas, path, None).await;
             }
         } else if formats.contain_mime_type("image/svg+xml") {
             let bytes = read_clipboard(&clipboard, "image/svg+xml").await?;
-            import_picture(&state, bytes, true, None).await?;
+            import_picture(&canvas, bytes, true, None).await?;
         } else if let Some(texture) = clipboard.read_texture_future().await.ok().flatten() {
             let png = texture.save_to_png_bytes().to_vec();
-            import_picture(&state, png, false, None).await?;
+            import_picture(&canvas, png, false, None).await?;
         } else if let Some(text) = clipboard.read_text_future().await.ok().flatten() {
             // Into the text box being edited, or as a new text box.
-            let pos = doc_position(&state, None);
-            let flags = state
-                .canvas
-                .engine_mut()
-                .insert_text(text.into(), Some(pos));
-            state.canvas.handle_widget_flags(flags);
+            let pos = doc_position(&canvas, None);
+            let flags = canvas.engine_mut().insert_text(text.into(), Some(pos));
+            canvas.handle_widget_flags(flags);
         } else {
             toast(&state, "Nothing to paste");
         }
@@ -350,7 +358,7 @@ pub async fn export_pdf(state: State) {
         export_format: DocExportFormat::Pdf,
         ..Default::default()
     };
-    let receiver = state.canvas.engine_ref().export_doc(name, Some(prefs));
+    let receiver = state.canvas().engine_ref().export_doc(name, Some(prefs));
     let result = async { write_file(&path, receiver.await??).await }.await;
     report_export(&state, result, &file_name(&path));
 }
@@ -361,7 +369,8 @@ pub async fn export_pages(state: State) {
     let dialog = gtk4::FileDialog::builder()
         .title("Export Pages to Folder")
         .build();
-    if let Some(folder) = default_folder(&state) {
+    let canvas = state.canvas();
+    if let Some(folder) = default_folder(&state, &state.note()) {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
     let Some(folder) = dialog
@@ -377,7 +386,7 @@ pub async fn export_pages(state: State) {
         export_format: DocPagesExportFormat::Png,
         ..Default::default()
     };
-    let receiver = state.canvas.engine_ref().export_doc_pages(Some(prefs));
+    let receiver = canvas.engine_ref().export_doc_pages(Some(prefs));
     let result = async {
         let pages = receiver.await??;
         let count = pages.len();
@@ -400,7 +409,7 @@ pub async fn export_selection(state: State) {
         export_format: SelectionExportFormat::Png,
         ..Default::default()
     };
-    let receiver = state.canvas.engine_ref().export_selection(Some(prefs));
+    let receiver = state.canvas().engine_ref().export_selection(Some(prefs));
     let bytes = match receiver.await {
         Ok(Ok(Some(bytes))) => bytes,
         Ok(Ok(None)) => {
@@ -422,7 +431,7 @@ async fn ask_save_path(state: &State, title: &str, name: &str, ext: &str) -> Opt
         .title(title)
         .initial_name(name)
         .build();
-    if let Some(folder) = default_folder(state) {
+    if let Some(folder) = default_folder(state, &state.note()) {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
     let mut path = dialog.save_future(Some(&state.window)).await.ok()?.path()?;
@@ -443,11 +452,7 @@ fn report_export(state: &State, result: anyhow::Result<()>, what: &str) {
 }
 
 fn note_name(state: &State) -> String {
-    state
-        .canvas
-        .file()
-        .as_deref()
-        .map_or_else(|| "Untitled".into(), display_name)
+    state.note().name()
 }
 
 fn file_name(path: &Path) -> String {

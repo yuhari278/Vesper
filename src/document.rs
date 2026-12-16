@@ -6,8 +6,12 @@
 //! responsive meanwhile. They are started with `glib::spawn_future_local`.
 //!
 //! Saving rule (like OneNote): a note that already has a file is saved
-//! automatically (on a timer, and before opening another note or quitting).
+//! automatically (on a timer, and before its tab or the window closes).
 //! Only a never-saved note asks "Save changes?".
+//!
+//! Each open note has its own tab (`tabs.rs`). Functions that work on a
+//! note take it as `note`, picked when the action starts, so they keep
+//! working on it even if you switch tabs while a file is being written.
 //!
 //! Safety (see `versions.rs`): a save never overwrites a file that another
 //! program (e.g. sync from your laptop) replaced since Vesper read it; your
@@ -15,6 +19,7 @@
 //! file, its old content is kept as an earlier version.
 
 use crate::notefile;
+use crate::tabs::{self, NoteRef};
 use crate::versions::{self, FileStamp};
 use crate::window::State;
 use adw::prelude::*;
@@ -23,7 +28,6 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
-use vesper_engine::document::DocumentConfig;
 
 /// Run an async document action without blocking the window.
 pub fn spawn(state: &State, action: impl AsyncFnOnce(State) + 'static) {
@@ -45,16 +49,16 @@ pub fn toast(state: &State, message: &str) {
     state.toasts.add_toast(adw::Toast::new(message));
 }
 
-/// Make sure the current note's changes are safe before it is replaced or
-/// the window closes. Returns `false` if the user cancelled.
-pub async fn ensure_saved(state: State) -> bool {
-    if !state.canvas.is_modified() {
+/// Make sure `note`'s changes are safe before its tab or the window
+/// closes. Returns `false` if the user cancelled.
+pub async fn ensure_saved(state: State, note: NoteRef) -> bool {
+    if !note.canvas.is_modified() {
         return true;
     }
     // A note with a file is simply saved. Only if that fails (e.g. the
     // folder is gone) do we ask, so the window can still be closed.
-    let body = if state.canvas.file().is_some() {
-        if save(state.clone()).await {
+    let body = if note.canvas.file().is_some() {
+        if save(state.clone(), note.clone()).await {
             return true;
         }
         "This note could not be saved to its file. Save it somewhere else?"
@@ -62,7 +66,7 @@ pub async fn ensure_saved(state: State) -> bool {
         "This note has never been saved. If you don't save it, your writing will be lost."
     };
 
-    let dialog = adw::AlertDialog::new(Some("Save this note?"), Some(body));
+    let dialog = adw::AlertDialog::new(Some(&format!("Save “{}”?", note.name())), Some(body));
     dialog.add_responses(&[
         ("cancel", "Cancel"),
         ("discard", "Don't Save"),
@@ -74,32 +78,32 @@ pub async fn ensure_saved(state: State) -> bool {
     dialog.set_close_response("cancel");
 
     match dialog.choose_future(Some(&state.window)).await.as_str() {
-        "save" => save_as(state).await,
+        "save" => save_as(state, note).await,
         "discard" => true,
         _ => false,
     }
 }
 
 /// Save to the note's file, or ask for a file name if it has none.
-pub async fn save(state: State) -> bool {
-    match state.canvas.file() {
-        Some(file) => save_to(&state, &file).await,
-        None => save_as(state).await,
+pub async fn save(state: State, note: NoteRef) -> bool {
+    match note.canvas.file() {
+        Some(file) => save_to(&state, &note, &file).await,
+        None => save_as(state, note).await,
     }
 }
 
 /// Ask for a file name, then save there.
-pub async fn save_as(state: State) -> bool {
+pub async fn save_as(state: State, note: NoteRef) -> bool {
     let dialog = gtk4::FileDialog::builder()
         .title("Save Note")
         .filters(&note_filter())
         .build();
     // The note's own name, or for an imported note the Rnote note's name.
-    let current = state
+    let current = note
         .canvas
         .file()
-        .or_else(|| state.import_name.borrow().clone());
-    if let Some(folder) = default_folder(&state) {
+        .or_else(|| note.import_name.borrow().clone());
+    if let Some(folder) = default_folder(&state, &note) {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
     let name = current
@@ -122,25 +126,39 @@ pub async fn save_as(state: State) -> bool {
     {
         path.set_extension(notefile::EXTENSION);
     }
-    save_to(&state, &path).await
+    // Another tab has that file open: saving over it would make two tabs
+    // write the same file.
+    if let Some(other) = tabs::find(&state, &path)
+        && !Rc::ptr_eq(&other, &note)
+    {
+        toast(
+            &state,
+            &format!(
+                "“{}” is open in another tab. Close it first, or choose another name.",
+                display_name(&path)
+            ),
+        );
+        return false;
+    }
+    save_to(&state, &note, &path).await
 }
 
-/// Wait until no save is running.
-async fn wait_for_save(state: &State) {
-    while state.busy.get() {
+/// Wait until no save of `note` is running.
+async fn wait_for_save(note: &NoteRef) {
+    while note.busy.get() {
         glib::timeout_future(Duration::from_millis(20)).await;
     }
 }
 
-/// Write the note to `path`. Returns `true` on success.
-pub async fn save_to(state: &State, path: &Path) -> bool {
+/// Write `note` to `path`. Returns `true` on success.
+pub async fn save_to(state: &State, note: &NoteRef, path: &Path) -> bool {
     // One save at a time: wait for a running one (e.g. autosave) to finish.
-    wait_for_save(state).await;
-    state.busy.set(true);
+    wait_for_save(note).await;
+    note.busy.set(true);
     // Was the note's file replaced since Vesper read or wrote it? Then
     // don't overwrite that version: save yours as a copy next to it.
     let changed_elsewhere =
-        state.canvas.file().as_deref() == Some(path) && changed_on_disk(state, path);
+        note.canvas.file().as_deref() == Some(path) && changed_on_disk(note, path);
     let target = if changed_elsewhere {
         versions::conflict_copy(path, &now_text())
     } else {
@@ -153,17 +171,18 @@ pub async fn save_to(state: &State, path: &Path) -> bool {
         }
         path.to_path_buf()
     };
-    let result = write_note(state, &target).await;
-    state.busy.set(false);
+    let result = write_note(note, &target).await;
+    note.busy.set(false);
 
     match result {
         Ok(()) => {
-            state.disk_stamp.set(FileStamp::of(&target));
-            let new_file = state.canvas.file().as_deref() != Some(target.as_path());
-            state.canvas.set_file(Some(&target));
-            state.import_name.replace(None);
+            note.disk_stamp.set(FileStamp::of(&target));
+            let new_file = note.canvas.file().as_deref() != Some(target.as_path());
+            note.canvas.set_file(Some(&target));
+            note.import_name.replace(None);
             if new_file {
-                watch_file(state);
+                watch_file(state, note);
+                tabs::remember(state);
             }
             if new_file
                 || state
@@ -174,9 +193,9 @@ pub async fn save_to(state: &State, path: &Path) -> bool {
                     .map(PathBuf::as_path)
                     != Some(target.as_path())
             {
-                remember_recent(state, &target);
+                remember_recent(state, note, &target);
             } else {
-                crate::window::update_title(state); // just hide the "•"
+                tabs::update_title(state, note); // just hide the "•"
             }
             if changed_elsewhere {
                 saved_as_copy(state, path, &target);
@@ -184,8 +203,8 @@ pub async fn save_to(state: &State, path: &Path) -> bool {
             true
         }
         Err(e) => {
-            state.canvas.set_modified(true); // the changes are still unsaved
-            crate::window::update_title(state);
+            note.canvas.set_modified(true); // the changes are still unsaved
+            tabs::update_title(state, note);
             tracing::warn!("saving {} failed: {e:#}", path.display());
             toast(state, &format!("Saving failed: {e}"));
             false
@@ -193,13 +212,13 @@ pub async fn save_to(state: &State, path: &Path) -> bool {
     }
 }
 
-async fn write_note(state: &State, path: &Path) -> anyhow::Result<()> {
+async fn write_note(note: &NoteRef, path: &Path) -> anyhow::Result<()> {
     // The note is copied right here (quick: the strokes are shared, not
     // duplicated), then turned into a file on a background thread. So
     // "unsaved changes" is cleared now: anything you write while the file
     // is being written sets it again.
-    let snapshot = state.canvas.engine_ref().take_snapshot();
-    state.canvas.set_modified(false);
+    let snapshot = note.canvas.engine_ref().take_snapshot();
+    note.canvas.set_modified(false);
     let bytes = notefile::encode(snapshot).await?;
     write_file(path, bytes).await
 }
@@ -220,15 +239,14 @@ pub async fn write_file(path: &Path, bytes: Vec<u8>) -> anyhow::Result<()> {
 }
 
 /// Folder that file dialogs start in: the note's folder, else the notes folder.
-pub fn default_folder(state: &State) -> Option<PathBuf> {
-    state
-        .canvas
+pub fn default_folder(state: &State, note: &NoteRef) -> Option<PathBuf> {
+    note.canvas
         .file()
         .as_deref()
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .or_else(|| {
-            let imported = state.import_name.borrow();
+            let imported = note.import_name.borrow();
             imported
                 .as_deref()
                 .and_then(Path::parent)
@@ -256,30 +274,35 @@ pub async fn open_dialog(state: State) {
     }
 }
 
-/// Open the note at `path` (after making sure the current one is saved).
-/// Returns `true` if the note is open afterwards. An Rnote note is
-/// imported instead (it opens as a new, unsaved Vesper note).
+/// Open the note at `path` in a new tab, or show its tab if it is open
+/// already. Returns `true` if the note is open afterwards. An Rnote note
+/// is imported instead (it opens as a new, unsaved Vesper note).
 pub async fn open(state: State, path: PathBuf) -> bool {
     if notefile::is_rnote(&path) {
         return import_rnote(state, path).await;
     }
-    if state.canvas.file().as_deref() == Some(path.as_path()) {
-        return true; // already open
-    }
-    if !ensure_saved(state.clone()).await {
-        return false;
+    if let Some(note) = tabs::find(&state, &path) {
+        tabs::select(&state, &note);
+        return true;
     }
     // The stamp is taken before reading: if the file changes meanwhile,
     // the next check notices.
     let stamp = FileStamp::of(&path);
     match read_note(&path).await {
         Ok(snapshot) => {
-            state.canvas.load_snapshot(snapshot, Some(&path), false);
-            state.import_name.replace(None);
-            state.disk_stamp.set(stamp);
-            watch_file(&state);
-            remember_recent(&state, &path);
-            warn_missing_fonts(&state);
+            // Opened meanwhile (e.g. clicked twice)?
+            if let Some(note) = tabs::find(&state, &path) {
+                tabs::select(&state, &note);
+                return true;
+            }
+            let note = tabs::for_opening(&state);
+            note.canvas.load_snapshot(snapshot, Some(&path), false);
+            note.import_name.replace(None);
+            note.disk_stamp.set(stamp);
+            watch_file(&state, &note);
+            remember_recent(&state, &note, &path);
+            tabs::remember(&state);
+            warn_missing_fonts(&state, &note);
             true
         }
         Err(e) => {
@@ -295,8 +318,8 @@ pub async fn open(state: State, path: PathBuf) -> bool {
 
 /// Whether the file at `path` is not what Vesper last read or wrote there.
 /// A missing file is no conflict: saving simply writes it again.
-fn changed_on_disk(state: &State, path: &Path) -> bool {
-    match (state.disk_stamp.get(), FileStamp::of(path)) {
+fn changed_on_disk(note: &NoteRef, path: &Path) -> bool {
+    match (note.disk_stamp.get(), FileStamp::of(path)) {
         (Some(known), Some(now)) => known != now,
         _ => false,
     }
@@ -335,11 +358,11 @@ fn saved_as_copy(state: &State, original: &Path, copy: &Path) {
     state.toasts.add_toast(toast);
 }
 
-/// Watch the open note's file, to notice when another program (e.g. sync)
+/// Watch `note`'s file, to notice when another program (e.g. sync)
 /// replaces it.
-fn watch_file(state: &State) {
-    state.file_monitor.replace(None);
-    let Some(path) = state.canvas.file() else {
+fn watch_file(state: &State, note: &NoteRef) {
+    note.file_monitor.replace(None);
+    let Some(path) = note.canvas.file() else {
         return;
     };
     let monitor = match gio::File::for_path(&path)
@@ -351,39 +374,44 @@ fn watch_file(state: &State) {
             return;
         }
     };
-    let weak = Rc::downgrade(state);
+    let (weak, weak_note) = (Rc::downgrade(state), Rc::downgrade(note));
     let pending = Rc::new(Cell::new(false));
     monitor.connect_changed(move |_, _, _, _| {
         // Programs write in several steps: look once things settled.
         if pending.replace(true) {
             return;
         }
-        let (weak, pending, path) = (weak.clone(), pending.clone(), path.clone());
+        let (weak, weak_note, pending, path) = (
+            weak.clone(),
+            weak_note.clone(),
+            pending.clone(),
+            path.clone(),
+        );
         glib::timeout_add_local_once(Duration::from_millis(700), move || {
             pending.set(false);
-            if let Some(state) = weak.upgrade() {
-                spawn(&state, async move |s| file_changed(s, path).await);
+            if let (Some(state), Some(note)) = (weak.upgrade(), weak_note.upgrade()) {
+                spawn(&state, async move |s| file_changed(s, note, path).await);
             }
         });
     });
-    state.file_monitor.replace(Some(monitor));
+    note.file_monitor.replace(Some(monitor));
 }
 
-/// The open note's file changed on disk. If it wasn't Vesper: reload it
-/// when you haven't changed anything since; otherwise say that your
-/// changes will go into a copy (see `save_to`).
-async fn file_changed(state: State, path: PathBuf) {
-    if state.canvas.file().as_deref() != Some(path.as_path())
-        || state.busy.get()
-        || !changed_on_disk(&state, &path)
+/// `note`'s file changed on disk. If it wasn't Vesper: reload it when
+/// you haven't changed anything since; otherwise say that your changes
+/// will go into a copy (see `save_to`).
+async fn file_changed(state: State, note: NoteRef, path: PathBuf) {
+    if note.canvas.file().as_deref() != Some(path.as_path())
+        || note.busy.get()
+        || !changed_on_disk(&note, &path)
     {
         return;
     }
     let Some(stamp) = FileStamp::of(&path) else {
         return;
     };
-    if state.canvas.is_modified() {
-        if state.warned_stamp.replace(Some(stamp)) != Some(stamp) {
+    if note.canvas.is_modified() {
+        if note.warned_stamp.replace(Some(stamp)) != Some(stamp) {
             toast(
                 &state,
                 &format!(
@@ -395,8 +423,8 @@ async fn file_changed(state: State, path: PathBuf) {
         return;
     }
     // What you see is the version that was just replaced: keep it first.
-    if let Some(old) = state.disk_stamp.get() {
-        let snapshot = state.canvas.engine_ref().take_snapshot();
+    if let Some(old) = note.disk_stamp.get() {
+        let snapshot = note.canvas.engine_ref().take_snapshot();
         if let Ok(bytes) = notefile::encode(snapshot).await
             && let Err(e) = versions::keep_bytes(&versions::root(), &path, old.modified(), &bytes)
         {
@@ -409,12 +437,12 @@ async fn file_changed(state: State, path: PathBuf) {
     let Ok(snapshot) = read_note(&path).await else {
         return; // not completely written yet: the next change event retries
     };
-    if state.canvas.is_modified() || state.canvas.file().as_deref() != Some(path.as_path()) {
+    if note.canvas.is_modified() || note.canvas.file().as_deref() != Some(path.as_path()) {
         return; // you wrote or switched notes meanwhile
     }
-    state.canvas.load_snapshot(snapshot, Some(&path), true);
-    state.disk_stamp.set(Some(stamp));
-    crate::window::update_title(&state);
+    note.canvas.load_snapshot(snapshot, Some(&path), true);
+    note.disk_stamp.set(Some(stamp));
+    tabs::update_title(&state, &note);
     toast(
         &state,
         &format!(
@@ -427,7 +455,8 @@ async fn file_changed(state: State, path: PathBuf) {
 /// "Earlier Versions…": the kept versions of the open note, each with a
 /// Restore button.
 pub fn show_versions(state: &State) {
-    let Some(note) = state.canvas.file() else {
+    let open_note = state.note();
+    let Some(note) = open_note.canvas.file() else {
         return toast(
             state,
             "Save the note first. From then on, Vesper keeps earlier versions of it.",
@@ -466,15 +495,17 @@ pub fn show_versions(state: &State) {
             .label("Restore")
             .valign(gtk4::Align::Center)
             .build();
-        let weak = Rc::downgrade(state);
+        let (weak, weak_open) = (Rc::downgrade(state), Rc::downgrade(&open_note));
         let (note, dialog_ref) = (note.clone(), dialog.downgrade());
         button.connect_clicked(move |_| {
             if let Some(dialog) = dialog_ref.upgrade() {
                 dialog.close();
             }
-            if let Some(state) = weak.upgrade() {
+            if let (Some(state), Some(open)) = (weak.upgrade(), weak_open.upgrade()) {
                 let (note, file, when) = (note.clone(), version.file.clone(), when.clone());
-                spawn(&state, async move |s| restore(s, note, file, when).await);
+                spawn(&state, async move |s| {
+                    restore(s, open, note, file, when).await
+                });
             }
         });
         row.add_suffix(&button);
@@ -512,28 +543,29 @@ fn when_text(time: std::time::SystemTime) -> String {
     then.format(format).map(String::from).unwrap_or_default()
 }
 
-/// Make the open note `note` look like the kept `version` again. The
-/// version it replaces is kept first, so this can be undone the same way.
-async fn restore(state: State, note: PathBuf, version: PathBuf, when: String) {
-    let is_open = |s: &State| s.canvas.file().as_deref() == Some(note.as_path());
-    if !is_open(&state) {
+/// Make the note `note` (open as `open`) look like the kept `version`
+/// again. The version it replaces is kept first, so this can be undone the
+/// same way.
+async fn restore(state: State, open: NoteRef, note: PathBuf, version: PathBuf, when: String) {
+    let is_open = || open.canvas.file().as_deref() == Some(note.as_path());
+    if !is_open() {
         return;
     }
     // Your latest writing goes into the file (and so into the versions).
-    if state.canvas.is_modified() && (!save_to(&state, &note).await || !is_open(&state)) {
+    if open.canvas.is_modified() && (!save_to(&state, &open, &note).await || !is_open()) {
         return;
     }
     // A save may still be writing the file (e.g. autosave): keep what it
     // writes, not what was there before.
-    wait_for_save(&state).await;
+    wait_for_save(&open).await;
     if let Err(e) = versions::keep(&versions::root(), &note, true) {
         return toast(&state, &format!("Restoring failed: {e}"));
     }
     match read_note(&version).await {
-        Ok(snapshot) if is_open(&state) => {
-            state.canvas.load_snapshot(snapshot, Some(&note), true);
-            state.canvas.set_modified(true);
-            if save_to(&state, &note).await {
+        Ok(snapshot) if is_open() => {
+            open.canvas.load_snapshot(snapshot, Some(&note), true);
+            open.canvas.set_modified(true);
+            if save_to(&state, &open, &note).await {
                 toast(
                     &state,
                     &format!(
@@ -549,8 +581,8 @@ async fn restore(state: State, note: PathBuf, version: PathBuf, when: String) {
 
 /// Text in a font this computer lacks is drawn with another font, so it
 /// can wrap differently and no longer line up with handwriting next to it.
-fn warn_missing_fonts(state: &State) {
-    let missing = crate::fonts::missing(crate::fonts::used_in(&state.canvas.engine_ref()));
+fn warn_missing_fonts(state: &State, note: &NoteRef) {
+    let missing = crate::fonts::missing(crate::fonts::used_in(&note.canvas.engine_ref()));
     if !missing.is_empty() {
         toast(
             state,
@@ -578,7 +610,7 @@ pub async fn import_rnote_dialog(state: State) {
         .title("Import Rnote Note")
         .filters(&filters)
         .build();
-    if let Some(folder) = default_folder(&state) {
+    if let Some(folder) = default_folder(&state, &state.note()) {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
     if let Ok(file) = dialog.open_future(Some(&state.window)).await {
@@ -591,13 +623,10 @@ pub async fn import_rnote_dialog(state: State) {
     }
 }
 
-/// Open an Rnote note as a new Vesper note that isn't saved yet. The
-/// `.rnote` file itself is never changed. Saving suggests the same name
-/// with `.vspr`, in the same folder.
+/// Open an Rnote note as a new Vesper note (in a new tab) that isn't
+/// saved yet. The `.rnote` file itself is never changed. Saving suggests
+/// the same name with `.vspr`, in the same folder.
 pub async fn import_rnote(state: State, path: PathBuf) -> bool {
-    if !ensure_saved(state.clone()).await {
-        return false;
-    }
     let result = async {
         let (bytes, _etag) = gio::File::for_path(&path).load_contents_future().await?;
         notefile::import_rnote(bytes.to_vec()).await
@@ -614,16 +643,16 @@ pub async fn import_rnote(state: State, path: PathBuf) -> bool {
             return false;
         }
     };
-    state.canvas.load_snapshot(snapshot, None, false);
-    state.canvas.set_modified(true); // not saved as a Vesper note yet
-    state.disk_stamp.set(None);
-    state.file_monitor.replace(None);
-    state
-        .import_name
+    let note = tabs::for_opening(&state);
+    note.canvas.load_snapshot(snapshot, None, false);
+    note.canvas.set_modified(true); // not saved as a Vesper note yet
+    note.disk_stamp.set(None);
+    note.file_monitor.replace(None);
+    note.import_name
         .replace(Some(path.with_extension(notefile::EXTENSION)));
-    crate::window::update_title(&state);
+    tabs::update_title(&state, &note);
     crate::window::refresh_sidebar(&state);
-    warn_missing_fonts(&state);
+    warn_missing_fonts(&state, &note);
 
     let toast = adw::Toast::builder()
         .title(format!(
@@ -633,30 +662,16 @@ pub async fn import_rnote(state: State, path: PathBuf) -> bool {
         .button_label("Save…")
         .timeout(10)
         .build();
-    let weak = Rc::downgrade(&state);
+    let (weak, weak_note) = (Rc::downgrade(&state), Rc::downgrade(&note));
     toast.connect_button_clicked(move |_| {
-        if let Some(state) = weak.upgrade() {
+        if let (Some(state), Some(note)) = (weak.upgrade(), weak_note.upgrade()) {
             spawn(&state, async move |s| {
-                save(s).await;
+                save(s, note).await;
             });
         }
     });
     state.toasts.add_toast(toast);
     true
-}
-
-/// Start a new empty note, using the last page settings you chose.
-pub async fn new_note(state: State) {
-    if !ensure_saved(state.clone()).await {
-        return;
-    }
-    let config: DocumentConfig = state.settings.borrow().new_document.clone();
-    state.canvas.new_document(config);
-    state.import_name.replace(None);
-    state.disk_stamp.set(None);
-    state.file_monitor.replace(None);
-    crate::window::update_title(&state);
-    crate::window::refresh_sidebar(&state);
 }
 
 /// Let the user pick the notes folder shown in the sidebar.
@@ -674,11 +689,12 @@ pub async fn choose_notes_folder(state: State) {
     }
 }
 
-/// Add `path` to the recent files and update title + sidebar.
-fn remember_recent(state: &State, path: &Path) {
+/// Add `path` (`note`'s file) to the recent files and update title +
+/// sidebar.
+fn remember_recent(state: &State, note: &NoteRef, path: &Path) {
     state.settings.borrow_mut().add_recent(path);
     state.settings.borrow().save();
-    crate::window::update_title(state);
+    tabs::update_title(state, note);
     crate::window::refresh_sidebar(state);
 }
 
@@ -738,7 +754,7 @@ mod tests {
 #[cfg(test)]
 mod protection_tests {
     use crate::canvas::InkCanvas;
-    use crate::testutil::{draw_stroke, note_bytes, rnote_bytes, run_until};
+    use crate::testutil::{draw_stroke, find, find_button, note_bytes, rnote_bytes, run_until};
     use crate::versions;
     use adw::prelude::*;
     use std::path::{Path, PathBuf};
@@ -789,13 +805,8 @@ mod protection_tests {
 
     /// A window that was started with `file` (like `vesper file`).
     fn open_window(file: &Path) -> Open {
-        let _ = adw::init();
-        let app = adw::Application::builder()
-            .application_id(format!("io.github.yuhari278.Vesper.Test{}", next_id()))
-            .flags(gtk4::gio::ApplicationFlags::NON_UNIQUE)
-            .build();
-        app.register(gtk4::gio::Cancellable::NONE).unwrap();
-        let window = crate::window::build(&app, Some(file.to_path_buf()));
+        let app = crate::testutil::test_app();
+        let window = crate::window::build(&app, vec![file.to_path_buf()]);
         let canvas = find::<InkCanvas>(window.upcast_ref()).unwrap();
         Open {
             window,
@@ -812,42 +823,6 @@ mod protection_tests {
         std::fs::write(&tmp, &bytes).unwrap();
         std::fs::rename(&tmp, note).unwrap();
         bytes
-    }
-
-    /// Every test app needs its own name on the session bus.
-    fn next_id() -> usize {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn find<T: IsA<gtk4::Widget>>(widget: &gtk4::Widget) -> Option<T> {
-        if let Some(found) = widget.downcast_ref::<T>() {
-            return Some(found.clone());
-        }
-        let mut child = widget.first_child();
-        while let Some(c) = child {
-            if let Some(found) = find::<T>(&c) {
-                return Some(found);
-            }
-            child = c.next_sibling();
-        }
-        None
-    }
-
-    fn find_button(widget: &gtk4::Widget, label: &str) -> Option<gtk4::Button> {
-        if let Some(button) = widget.downcast_ref::<gtk4::Button>()
-            && button.label().as_deref() == Some(label)
-        {
-            return Some(button.clone());
-        }
-        let mut child = widget.first_child();
-        while let Some(c) = child {
-            if let Some(found) = find_button(&c, label) {
-                return Some(found);
-            }
-            child = c.next_sibling();
-        }
-        None
     }
 
     #[test]

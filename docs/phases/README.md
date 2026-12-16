@@ -18,5 +18,6 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | U3 | [Vesper's own note format `.vspr`, Import Rnote Note](U3-vspr-format.md) | ✅ Done (self-tested) |
 | U4 | [.deb release, Shift for straight lines, ink replay, themes](U4-replay-lines-themes.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
 | U5 | [Rnote's stroke model and pressure curve in the pen bar, any width](U5-pen-model-and-widths.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
+| U6 | [Tabs for several open notes](U6-tabs.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
 
 Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).

@@ -79,6 +79,6 @@ New tests:
 
 ## Known limitations (planned)
 - Page-setting changes can't be undone with Ctrl+Z (change them back in the popover).
-- Only one note open at a time (tabs for several notes are an M6 idea).
+- Only one note open at a time (tabs for several notes are an M6 idea). *Done in U6: every note has its own tab.*
 - No folders inside the notes folder in the sidebar yet, and no rename/delete from the sidebar (M6).
 - PDF import and export come in M4.

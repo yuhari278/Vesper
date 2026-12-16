@@ -2,7 +2,8 @@
 //! and set the options of the chosen tool (like OneNote's "Draw" ribbon).
 //!
 //! All settings are written into the engine's shared config
-//! (`canvas.engine_config()`), which the engine reads every time a stroke starts.
+//! (`Target::engine_config`, shared by the canvases of all open notes),
+//! which the engine reads every time a stroke starts.
 //! Pen and highlighter keep separate colors and widths: the pen uses the engine's
 //! "solid" brush options, the highlighter uses its "marker" options.
 
@@ -15,6 +16,7 @@ use std::rc::Rc;
 use vesper_compose::Color;
 use vesper_compose::builders::{PenPathBuilderType, ShapeBuilderType};
 use vesper_compose::style::PressureCurve;
+use vesper_engine::engine::EngineConfigShared;
 use vesper_engine::pens::PenStyle;
 use vesper_engine::pens::pensconfig::brushconfig::BrushStyle;
 use vesper_engine::pens::pensconfig::eraserconfig::EraserStyle;
@@ -345,23 +347,25 @@ fn same_color(a: Color, b: Color) -> bool {
 pub struct Toolbar {
     pub widget: gtk4::Box,
     pub tools: adw::ToggleGroup,
+    target: Target,
+    choices: Choices,
 }
 
-pub fn build(canvas: &InkCanvas, choices: &Choices) -> Toolbar {
+pub fn build(target: &Target, choices: &Choices) -> Toolbar {
     // Per-tool settings, shown next to the tool buttons.
     let options = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::Crossfade)
         .hhomogeneous(false)
         .build();
-    options.add_named(&brush_options(canvas, choices, false), Some(Tool::Pen.id()));
+    options.add_named(&brush_options(target, choices, false), Some(Tool::Pen.id()));
     options.add_named(
-        &brush_options(canvas, choices, true),
+        &brush_options(target, choices, true),
         Some(Tool::Highlighter.id()),
     );
-    options.add_named(&eraser_options(canvas, choices), Some(Tool::Eraser.id()));
-    options.add_named(&select_options(canvas, choices), Some(Tool::Select.id()));
-    options.add_named(&shape_options(canvas, choices), Some(Tool::Shapes.id()));
-    options.add_named(&text_options(canvas, choices), Some(Tool::Text.id()));
+    options.add_named(&eraser_options(target, choices), Some(Tool::Eraser.id()));
+    options.add_named(&select_options(target, choices), Some(Tool::Select.id()));
+    options.add_named(&shape_options(target, choices), Some(Tool::Shapes.id()));
+    options.add_named(&text_options(target, choices), Some(Tool::Text.id()));
 
     // The tool buttons. The tool you used last is chosen at start.
     let items: Vec<_> = Tool::ALL
@@ -373,38 +377,19 @@ pub fn build(canvas: &InkCanvas, choices: &Choices) -> Toolbar {
         &items,
         Some((choices, "tool")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             #[weak]
             options,
             move |id| {
                 if let Some(tool) = Tool::from_id(id) {
                     options.set_visible_child_name(tool.id());
-                    set_tool(&canvas, tool, &pen_choices);
+                    set_tool(&target, tool, &pen_choices);
                 }
             }
         ),
     );
     tools.add_css_class("round");
-
-    // Importing or pasting selects the new content and switches the engine
-    // to its selector. Show that in the tool bar too.
-    canvas.connect_ui_update(glib::clone!(
-        #[weak]
-        tools,
-        move |canvas, flags| {
-            if !flags.refresh_ui {
-                return;
-            }
-            let selecting = matches!(
-                canvas.engine_ref().current_pen_style_w_override(),
-                PenStyle::Selector
-            );
-            if selecting && tools.active_name().as_deref() != Some(Tool::Select.id()) {
-                tools.set_active_name(Some(Tool::Select.id()));
-            }
-        }
-    ));
 
     let bar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -428,11 +413,82 @@ pub fn build(canvas: &InkCanvas, choices: &Choices) -> Toolbar {
             .build(),
     );
 
-    Toolbar { widget: bar, tools }
+    Toolbar {
+        widget: bar,
+        tools,
+        target: target.clone(),
+        choices: choices.clone(),
+    }
+}
+
+impl Toolbar {
+    /// Work on `canvas` from now on (its tab was chosen), with the tool
+    /// that is chosen in the bar.
+    pub fn show_on(&self, canvas: &InkCanvas) {
+        self.target.set_canvas(canvas);
+        if let Some(tool) = self.tools.active_name().as_deref().and_then(Tool::from_id) {
+            set_tool(&self.target, tool, &self.choices);
+        }
+        // The tool is stored in the shared pen settings, so this note's
+        // engine may still hold the pen of the tool it had before.
+        let flags = canvas.engine_mut().sync_pen_with_config();
+        canvas.handle_widget_flags(flags);
+    }
+
+    /// Follow `canvas` (a new tab): importing or pasting selects the new
+    /// content and switches its engine to the selector; show that in the
+    /// tool bar too.
+    pub fn follow(&self, canvas: &InkCanvas) {
+        let (tools, target) = (self.tools.downgrade(), self.target.clone());
+        canvas.connect_ui_update(move |canvas, flags| {
+            let Some(tools) = tools.upgrade() else { return };
+            if !flags.refresh_ui || target.canvas().as_ref() != Some(canvas) {
+                return;
+            }
+            let selecting = matches!(
+                canvas.engine_ref().current_pen_style_w_override(),
+                PenStyle::Selector
+            );
+            if selecting && tools.active_name().as_deref() != Some(Tool::Select.id()) {
+                tools.set_active_name(Some(Tool::Select.id()));
+            }
+        });
+    }
+}
+
+/// What the tool bar works on: the pen settings that all open notes share,
+/// and the canvas of the note you're looking at (it changes with the tabs).
+#[derive(Clone)]
+pub struct Target {
+    config: EngineConfigShared,
+    canvas: Rc<glib::WeakRef<InkCanvas>>,
+}
+
+impl Target {
+    pub fn new(config: EngineConfigShared) -> Self {
+        Self {
+            config,
+            canvas: Rc::default(),
+        }
+    }
+
+    /// The shared pen settings; every engine reads them at each stroke.
+    pub fn engine_config(&self) -> EngineConfigShared {
+        self.config.clone()
+    }
+
+    /// The note you're looking at (`None` before the first tab exists).
+    pub fn canvas(&self) -> Option<InkCanvas> {
+        self.canvas.upgrade()
+    }
+
+    pub fn set_canvas(&self, canvas: &InkCanvas) {
+        self.canvas.set(Some(canvas));
+    }
 }
 
 /// Switch the engine to `tool`.
-fn set_tool(canvas: &InkCanvas, tool: Tool, choices: &Choices) {
+fn set_tool(target: &Target, tool: Tool, choices: &Choices) {
     let pen_style = match tool {
         Tool::Pen | Tool::Highlighter => {
             // Pen and highlighter are the same engine "brush" with a
@@ -442,7 +498,7 @@ fn set_tool(canvas: &InkCanvas, tool: Tool, choices: &Choices) {
             } else {
                 pen_type(choices.get("pen.style").as_deref())
             };
-            canvas
+            target
                 .engine_config()
                 .write()
                 .pens_config
@@ -455,8 +511,10 @@ fn set_tool(canvas: &InkCanvas, tool: Tool, choices: &Choices) {
         Tool::Shapes => PenStyle::Shaper,
         Tool::Text => PenStyle::Typewriter,
     };
-    let flags = canvas.engine_mut().change_pen_style(pen_style);
-    canvas.handle_widget_flags(flags);
+    if let Some(canvas) = target.canvas() {
+        let flags = canvas.engine_mut().change_pen_style(pen_style);
+        canvas.handle_widget_flags(flags);
+    }
 }
 
 /// The engine brush style for the pen type "ballpoint" or "pencil".
@@ -470,8 +528,8 @@ fn pen_type(id: Option<&str>) -> BrushStyle {
 
 /// Change the color and/or width of the pen (`highlighter == false`, both
 /// its types) or of the highlighter.
-fn change_brush(canvas: &InkCanvas, highlighter: bool, color: Option<Color>, width: Option<f64>) {
-    let config = canvas.engine_config();
+fn change_brush(target: &Target, highlighter: bool, color: Option<Color>, width: Option<f64>) {
+    let config = target.engine_config();
     let mut config = config.write();
     let brush = &mut config.pens_config.brush_config;
     if highlighter {
@@ -497,7 +555,7 @@ fn change_brush(canvas: &InkCanvas, highlighter: bool, color: Option<Color>, wid
 
 /// Colors + custom color + width for the pen or the highlighter; for the
 /// pen also its stroke model, pressure curve and settings button.
-fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gtk4::Box {
+fn brush_options(target: &Target, choices: &Choices, highlighter: bool) -> gtk4::Box {
     let (colors, widths, name): (&[_], _, _) = if highlighter {
         (&HIGHLIGHTER_COLORS, &HIGHLIGHTER_WIDTHS, "highlighter")
     } else {
@@ -509,9 +567,9 @@ fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gt
         colors,
         Some((choices, &format!("{name}.color"))),
         glib::clone!(
-            #[weak]
-            canvas,
-            move |color| change_brush(&canvas, highlighter, Some(color), None)
+            #[strong]
+            target,
+            move |color| change_brush(&target, highlighter, Some(color), None)
         ),
     ));
     row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
@@ -519,9 +577,9 @@ fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gt
         widths,
         Some((choices, &format!("{name}.width"))),
         glib::clone!(
-            #[weak]
-            canvas,
-            move |width| change_brush(&canvas, highlighter, None, Some(width))
+            #[strong]
+            target,
+            move |width| change_brush(&target, highlighter, None, Some(width))
         ),
     ));
     if highlighter {
@@ -530,9 +588,9 @@ fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gt
         ));
     } else {
         row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
-        row.append(&stroke_model(canvas, choices));
-        row.append(&pressure_curve(canvas, choices));
-        row.append(&pen_settings(canvas, choices));
+        row.append(&stroke_model(target, choices));
+        row.append(&pressure_curve(target, choices));
+        row.append(&pen_settings(target, choices));
         row.append(&hint("Hold Shift for a straight line"));
     }
     row
@@ -540,16 +598,16 @@ fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gt
 
 /// "Modeled ▾": how the pen turns its movement into a line. The
 /// highlighter uses it too (the engine has one setting for both).
-fn stroke_model(canvas: &InkCanvas, choices: &Choices) -> gtk4::DropDown {
+fn stroke_model(target: &Target, choices: &Choices) -> gtk4::DropDown {
     let models = remembered_dropdown(
         &STROKE_MODELS,
         (choices, "pen.smoothing"),
         STROKE_MODEL_DEFAULT,
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |builder| {
-                canvas
+                target
                     .engine_config()
                     .write()
                     .pens_config
@@ -566,16 +624,16 @@ fn stroke_model(canvas: &InkCanvas, choices: &Choices) -> gtk4::DropDown {
 }
 
 /// "Linear ▾": how pen pressure changes the width.
-fn pressure_curve(canvas: &InkCanvas, choices: &Choices) -> gtk4::DropDown {
+fn pressure_curve(target: &Target, choices: &Choices) -> gtk4::DropDown {
     let curves = remembered_dropdown(
         &PRESSURE_CURVES,
         (choices, "pen.pressure"),
         PRESSURE_DEFAULT,
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |curve| {
-                let config = canvas.engine_config();
+                let config = target.engine_config();
                 let mut config = config.write();
                 let brush = &mut config.pens_config.brush_config;
                 brush.solid_options.pressure_curve = curve;
@@ -590,7 +648,7 @@ fn pressure_curve(canvas: &InkCanvas, choices: &Choices) -> gtk4::DropDown {
 }
 
 /// The pen's settings button: pen type and pencil grain.
-fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
+fn pen_settings(target: &Target, choices: &Choices) -> gtk4::MenuButton {
     // Pencil grain: how densely the pencil lays down its dots.
     let grain_label = settings_label("Pencil grain");
     let grain = gtk4::SpinButton::with_range(1.0, 30.0, 1.0);
@@ -602,10 +660,10 @@ fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
             .unwrap_or(PENCIL_GRAIN),
     );
     let apply_grain = glib::clone!(
-        #[weak]
-        canvas,
+        #[strong]
+        target,
         move |grain: &gtk4::SpinButton| {
-            canvas
+            target
                 .engine_config()
                 .write()
                 .pens_config
@@ -636,8 +694,8 @@ fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
         ],
         Some((choices, "pen.style")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             #[weak]
             grain,
             #[weak]
@@ -645,7 +703,7 @@ fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
             move |id| {
                 grain.set_visible(id == "pencil");
                 grain_label.set_visible(id == "pencil");
-                let config = canvas.engine_config();
+                let config = target.engine_config();
                 let mut config = config.write();
                 let brush = &mut config.pens_config.brush_config;
                 // Only if the brush is the pen right now (not the
@@ -681,7 +739,7 @@ fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
         .build()
 }
 
-fn eraser_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
+fn eraser_options(target: &Target, choices: &Choices) -> gtk4::Box {
     let row = options_row();
     row.append(&choice_group(
         &[
@@ -698,10 +756,10 @@ fn eraser_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         ],
         Some((choices, "eraser.style")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |id| {
-                canvas
+                target
                     .engine_config()
                     .write()
                     .pens_config
@@ -718,9 +776,9 @@ fn eraser_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         &ERASER_WIDTHS,
         Some((choices, "eraser.width")),
         glib::clone!(
-            #[weak]
-            canvas,
-            move |width| canvas
+            #[strong]
+            target,
+            move |width| target
                 .engine_config()
                 .write()
                 .pens_config
@@ -731,7 +789,7 @@ fn eraser_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
     row
 }
 
-fn select_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
+fn select_options(target: &Target, choices: &Choices) -> gtk4::Box {
     let row = options_row();
     row.append(&choice_group(
         &[
@@ -758,10 +816,10 @@ fn select_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         ],
         Some((choices, "select.style")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |id| {
-                canvas
+                target
                     .engine_config()
                     .write()
                     .pens_config
@@ -785,11 +843,13 @@ fn select_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         &PEN_COLORS,
         None,
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |color| {
-                let flags = canvas.engine_mut().change_selection_stroke_colors(color);
-                canvas.handle_widget_flags(flags);
+                if let Some(canvas) = target.canvas() {
+                    let flags = canvas.engine_mut().change_selection_stroke_colors(color);
+                    canvas.handle_widget_flags(flags);
+                }
             }
         ),
     ));
@@ -798,7 +858,7 @@ fn select_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
     row
 }
 
-fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
+fn shape_options(target: &Target, choices: &Choices) -> gtk4::Box {
     let row = options_row();
     // The shapes are in a small gallery behind one button, which shows the
     // chosen shape (10 buttons in the bar would be too wide).
@@ -814,13 +874,13 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         &items,
         Some((choices, "shapes.shape")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             #[weak]
             picker,
             move |id| {
                 if let Some(&(_, icon, tooltip, shape)) = SHAPES.iter().find(|s| s.0 == id) {
-                    canvas
+                    target
                         .engine_config()
                         .write()
                         .pens_config
@@ -846,10 +906,10 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         ],
         Some((choices, "shapes.style")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |id| {
-                canvas
+                target
                     .engine_config()
                     .write()
                     .pens_config
@@ -873,8 +933,8 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         .active(choices.get("shapes.fill").as_deref() == Some("true"))
         .build();
     let apply = Rc::new(glib::clone!(
-        #[weak]
-        canvas,
+        #[strong]
+        target,
         #[weak]
         fill,
         #[strong]
@@ -882,7 +942,7 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         move || {
             let outline = color.get();
             let filling = fill.is_active().then_some(Color { a: 0.25, ..outline });
-            let config = canvas.engine_config();
+            let config = target.engine_config();
             let mut config = config.write();
             let shaper = &mut config.pens_config.shaper_config;
             shaper.smooth_options.stroke_color = Some(outline);
@@ -913,10 +973,10 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         &PEN_WIDTHS,
         Some((choices, "shapes.width")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |width| {
-                let config = canvas.engine_config();
+                let config = target.engine_config();
                 let mut config = config.write();
                 let shaper = &mut config.pens_config.shaper_config;
                 shaper.smooth_options.stroke_width = width;
@@ -930,15 +990,17 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
 }
 
 /// Change the style of new text boxes, and of the text box being edited.
-fn change_text_style(canvas: &InkCanvas, f: impl Fn(&mut TextStyle)) {
-    f(&mut canvas
+fn change_text_style(target: &Target, f: impl Fn(&mut TextStyle)) {
+    f(&mut target
         .engine_config()
         .write()
         .pens_config
         .typewriter_config
         .text_style);
-    let flags = canvas.engine_mut().text_selection_change_style(f);
-    canvas.handle_widget_flags(flags);
+    if let Some(canvas) = target.canvas() {
+        let flags = canvas.engine_mut().text_selection_change_style(f);
+        canvas.handle_widget_flags(flags);
+    }
 }
 
 /// Bold, for `toggle_text_attribute`.
@@ -955,13 +1017,13 @@ pub fn toggle_text_attribute(canvas: &InkCanvas, attribute: TextAttribute) {
     canvas.grab_focus(); // keep typing
 }
 
-fn text_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
+fn text_options(target: &Target, choices: &Choices) -> gtk4::Box {
     let row = options_row();
 
     // Our own fonts first (they look the same on every computer), then the
     // fonts installed here.
     let mut families: Vec<String> = crate::fonts::BUNDLED_FONTS.map(String::from).to_vec();
-    let mut installed: Vec<String> = canvas
+    let mut installed: Vec<String> = row
         .pango_context()
         .list_families()
         .iter()
@@ -990,16 +1052,15 @@ fn text_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         font.set_selected(i as u32);
     }
     let pick_font = glib::clone!(
-        #[weak]
-        canvas,
-        #[upgrade_or_default]
+        #[strong]
+        target,
         move |font: &gtk4::DropDown| {
             let name = font
                 .selected_item()
                 .and_downcast::<gtk4::StringObject>()
                 .map(|s| s.string().to_string());
             if let Some(name) = &name {
-                change_text_style(&canvas, |style| style.font_family = name.clone());
+                change_text_style(&target, |style| style.font_family = name.clone());
             }
             name
         }
@@ -1007,13 +1068,15 @@ fn text_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
     pick_font(&font);
     let memory = choices.clone();
     font.connect_selected_notify(glib::clone!(
-        #[weak]
-        canvas,
+        #[strong]
+        target,
         move |font| {
             if let Some(name) = pick_font(font) {
                 memory.set("text.font", &name);
             }
-            canvas.grab_focus(); // keep typing in the text box
+            if let Some(canvas) = target.canvas() {
+                canvas.grab_focus(); // keep typing in the text box
+            }
         }
     ));
     row.append(&font);
@@ -1027,11 +1090,11 @@ fn text_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
             .unwrap_or(TEXT_SIZE),
     );
     let pick_size = glib::clone!(
-        #[weak]
-        canvas,
+        #[strong]
+        target,
         move |size: &gtk4::SpinButton| {
             let value = size.value();
-            change_text_style(&canvas, |style| style.font_size = value);
+            change_text_style(&target, |style| style.font_size = value);
         }
     );
     pick_size(&size);
@@ -1053,9 +1116,13 @@ fn text_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
             .css_classes(["flat"])
             .build();
         button.connect_clicked(glib::clone!(
-            #[weak]
-            canvas,
-            move |_| toggle_text_attribute(&canvas, attribute.clone())
+            #[strong]
+            target,
+            move |_| {
+                if let Some(canvas) = target.canvas() {
+                    toggle_text_attribute(&canvas, attribute.clone());
+                }
+            }
         ));
         row.append(&button);
     }
@@ -1064,18 +1131,20 @@ fn text_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         &PEN_COLORS,
         Some((choices, "text.color")),
         glib::clone!(
-            #[weak]
-            canvas,
+            #[strong]
+            target,
             move |color| {
-                canvas
+                target
                     .engine_config()
                     .write()
                     .pens_config
                     .typewriter_config
                     .text_style
                     .color = color;
-                let flags = canvas.engine_mut().text_change_color(color);
-                canvas.handle_widget_flags(flags);
+                if let Some(canvas) = target.canvas() {
+                    let flags = canvas.engine_mut().text_change_color(color);
+                    canvas.handle_widget_flags(flags);
+                }
             }
         ),
     ));
@@ -1569,7 +1638,8 @@ mod tests {
         gtk4::test_synced(|| {
             crate::fonts::register(&crate::data_dir().join("fonts"));
             let canvas = InkCanvas::new();
-            let _toolbar = build(&canvas, &Choices::default());
+            let toolbar = build(&Target::new(canvas.engine_config()), &Choices::default());
+            toolbar.show_on(&canvas);
 
             let config = canvas.engine_config();
             let config = config.read();
@@ -1622,7 +1692,8 @@ mod tests {
             let s = saves.clone();
             let choices = Choices::new(stored, move |_| s.set(s.get() + 1));
             let canvas = InkCanvas::new();
-            let toolbar = build(&canvas, &choices);
+            let toolbar = build(&Target::new(canvas.engine_config()), &choices);
+            toolbar.show_on(&canvas);
             assert_eq!(saves.get(), 0, "starting up must not change choices");
             assert_eq!(toolbar.tools.active_name().as_deref(), Some("highlighter"));
 
