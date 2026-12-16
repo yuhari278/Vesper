@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Vertical space: a line with arrows pushing up and down -->
+  <g fill="#222">
+    <rect x="1" y="7.25" width="14" height="1.5" rx="0.75"/>
+    <path d="M8 0.5 L11.5 4 H9 V5.75 H7 V4 H4.5 Z"/>
+    <path d="M8 15.5 L11.5 12 H9 V10.25 H7 V12 H4.5 Z"/>
+  </g>
+</svg>

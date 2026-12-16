@@ -7,6 +7,7 @@
 //! resized. When a highlight is finished, [snap_rects] decides whether it
 //! was drawn over text and, if so, which neat rectangles replace it.
 
+use crate::pens::pensconfig::brushconfig::TextMark;
 use crate::store::chrono_comp::StrokeLayer;
 use crate::store::{StrokeKey, StrokeStore};
 use crate::strokes::{ShapeStroke, Stroke};
@@ -245,10 +246,35 @@ pub(crate) fn place_lines(lines: &[TextLine], rectangle: &Rectangle) -> Vec<Plac
         .collect()
 }
 
+/// Where an underline or strike-through goes on a covered piece of text,
+/// and how thick it is. Letter boxes run from 0.22 em below the baseline
+/// to 0.88 em above it (see `draw_glyph`), 1.1 em in all.
+fn text_mark_bar(cover: Aabb, mark: TextMark) -> Aabb {
+    let h = cover.maxs.y - cover.mins.y;
+    let em = h / 1.1;
+    let baseline = cover.maxs.y - 0.22 * em;
+    // Just under the letters' foot / through the middle of small letters.
+    let middle = match mark {
+        TextMark::StrikeThrough => baseline - 0.27 * em,
+        _ => baseline + 0.1 * em,
+    };
+    let half = (0.03 * em).max(0.4);
+    Aabb::new(
+        na::point![cover.mins.x, middle - half],
+        na::point![cover.maxs.x, middle + half],
+    )
+}
+
 /// Turn the finished highlight `key` into neat rectangles over the PDF
-/// text it was drawn on (it stays as drawn when it isn't on text).
+/// text it was drawn on (it stays as drawn when it isn't on text). With
+/// [`TextMark::Underline`] or [`TextMark::StrikeThrough`] they become
+/// thin solid lines with the ink instead (on top, not blended).
 /// Returns the keys of the strokes that changed or were added.
-pub(crate) fn snap_highlight(store: &mut StrokeStore, key: StrokeKey) -> Vec<StrokeKey> {
+pub(crate) fn snap_highlight(
+    store: &mut StrokeStore,
+    key: StrokeKey,
+    mark: TextMark,
+) -> Vec<StrokeKey> {
     let Some(Stroke::BrushStroke(brush)) = store.get_stroke_ref(key) else {
         return Vec::new();
     };
@@ -289,6 +315,20 @@ pub(crate) fn snap_highlight(store: &mut StrokeStore, key: StrokeKey) -> Vec<Str
             }),
         ))
     };
+    if mark != TextMark::Highlight {
+        // A line is ink: the drawn stroke goes, the lines go in the ink
+        // layer. Still one undo step (it is recorded after this).
+        store.remove_stroke(key);
+        return rects
+            .into_iter()
+            .map(|r| {
+                store.insert_stroke(
+                    rect_stroke(text_mark_bar(r, mark)),
+                    Some(StrokeLayer::UserLayer(0)),
+                )
+            })
+            .collect();
+    }
     let mut rects = rects.into_iter();
     let mut keys = vec![key];
     // The highlight itself becomes the first rectangle, so undo still

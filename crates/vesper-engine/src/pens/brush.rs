@@ -1,7 +1,7 @@
 // Imports
 use super::PenBehaviour;
 use super::PenStyle;
-use super::pensconfig::brushconfig::BrushStyle;
+use super::pensconfig::brushconfig::{BrushStyle, TextSnap};
 use crate::engine::{EngineView, EngineViewMut};
 use crate::store::StrokeKey;
 use crate::strokes::BrushStroke;
@@ -200,7 +200,7 @@ impl PenBehaviour for Brush {
                         widget_flags.store_modified = true;
 
                         if matches!(pen_event, PenEvent::Up { .. }) {
-                            let snap_to_text = is_marker(engine_view) && !alt_held(&pen_event);
+                            let snap_to_text = snaps_to_text(engine_view, &pen_event);
                             widget_flags |= finish_stroke(engine_view, key, snap_to_text);
                             self.state = BrushState::Idle;
                             EventResult {
@@ -237,9 +237,9 @@ impl PenBehaviour for Brush {
                 },
                 pen_event,
             ) => {
-                // Vesper: a finished highlight snaps to PDF text, unless
-                // Alt is held.
-                let snap_to_text = is_marker(engine_view) && !alt_held(&pen_event);
+                // Vesper: a finished highlight snaps to PDF text (see
+                // `snaps_to_text`).
+                let snap_to_text = snaps_to_text(engine_view, &pen_event);
                 let builder_result =
                     path_builder.handle_event(pen_event, now, Constraints::default());
                 let handled = builder_result.handled;
@@ -401,6 +401,16 @@ fn is_marker(engine_view: &EngineViewMut) -> bool {
     engine_view.config.pens_config.brush_config.style == BrushStyle::Marker
 }
 
+/// Vesper: whether a highlight finished with `event` snaps to PDF text:
+/// unless Alt is held, or only while Shift is held (`TextSnap`).
+fn snaps_to_text(engine_view: &EngineViewMut, event: &PenEvent) -> bool {
+    is_marker(engine_view)
+        && match engine_view.config.pens_config.brush_config.text_snap {
+            TextSnap::Automatic => !alt_held(event),
+            TextSnap::WithShift => shift_held(event),
+        }
+}
+
 fn modifier_held(event: &PenEvent, key: ModifierKey) -> bool {
     match event {
         PenEvent::Down { modifier_keys, .. }
@@ -463,7 +473,8 @@ fn finish_stroke(
     engine_view.store.update_geometry_for_stroke(key);
     let mut finished = vec![key];
     if snap_to_text {
-        let snapped = crate::pdftext::snap_highlight(engine_view.store, key);
+        let mark = engine_view.config.pens_config.brush_config.text_mark;
+        let snapped = crate::pdftext::snap_highlight(engine_view.store, key, mark);
         if !snapped.is_empty() {
             finished = snapped;
         }

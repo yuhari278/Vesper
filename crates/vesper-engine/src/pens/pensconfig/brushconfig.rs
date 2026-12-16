@@ -97,6 +97,28 @@ impl std::ops::DerefMut for SolidOptions {
     }
 }
 
+/// Vesper: what the highlighter (marker) makes of PDF text it is drawn
+/// over: a highlight behind it, or a solid line under or through it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextMark {
+    #[default]
+    Highlight,
+    Underline,
+    StrikeThrough,
+}
+
+/// Vesper: when the highlighter snaps to PDF text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSnap {
+    /// Always over text; hold Alt to draw freely.
+    #[default]
+    Automatic,
+    /// Only while Shift is held (which also draws it straight).
+    WithShift,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename = "brush_config")]
 pub struct BrushConfig {
@@ -110,6 +132,12 @@ pub struct BrushConfig {
     pub solid_options: SolidOptions,
     #[serde(rename = "textured_options")]
     pub textured_options: TexturedOptions,
+    /// Vesper: see [`TextMark`].
+    #[serde(rename = "vesper_text_mark")]
+    pub text_mark: TextMark,
+    /// Vesper: see [`TextSnap`].
+    #[serde(rename = "vesper_text_snap")]
+    pub text_snap: TextSnap,
 }
 
 impl BrushConfig {

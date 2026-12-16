@@ -284,6 +284,98 @@ mod tests {
     }
 
     #[test]
+    fn underline_and_strike_through_snap_to_the_text_as_ink() {
+        use vesper_engine::pens::pensconfig::brushconfig::TextMark;
+        let (mut engine, config) = note_with_pdf();
+        use_highlighter(&mut engine, &config, true);
+        let red = Color::new(0.88, 0.11, 0.14, 1.0);
+        let mark = |engine: &mut Engine, mark: TextMark, points: &[(f64, f64)]| {
+            {
+                let mut c = config.write();
+                let brush = &mut c.pens_config.brush_config;
+                brush.text_mark = mark;
+                brush.marker_options.stroke_color = Some(red);
+                brush.marker_options.stroke_width = 2.0;
+            }
+            draw_stroke(engine, points);
+        };
+
+        // Line 1 (y 132..161): letters from 0.22 em below the baseline to
+        // 0.88 em above it, so the baseline is at about y 155.
+        mark(
+            &mut engine,
+            TextMark::Underline,
+            &[(185.0, 156.0), (265.0, 158.0)],
+        );
+        // Line 2 (y 177..206), through its middle.
+        mark(
+            &mut engine,
+            TextMark::StrikeThrough,
+            &[(150.0, 192.0), (280.0, 190.0)],
+        );
+
+        let content = engine.extract_document_content();
+        let lines: Vec<_> = content
+            .strokes
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| matches!(***s, Stroke::ShapeStroke(_)))
+            .collect();
+        assert_eq!(lines.len(), 2, "one line each");
+        assert_eq!(highlights(&engine).1, 0, "the drawn strokes are gone");
+        for (i, stroke) in &lines {
+            // Ink, not highlights: drawn on top, not blended.
+            assert!(!content.highlighters.get(*i).copied().unwrap_or(false));
+            let Stroke::ShapeStroke(shape) = &***stroke else {
+                unreachable!()
+            };
+            let vesper_compose::Style::Smooth(style) = &shape.style else {
+                panic!("solid")
+            };
+            assert_eq!(style.fill_color, Some(red));
+        }
+        let under = lines[0].1.bounds();
+        let thickness = under.maxs.y - under.mins.y;
+        assert!((1.0..3.0).contains(&thickness), "thin: {under:?}");
+        assert!(
+            near((under.mins.y + under.maxs.y) / 2.0, 158.0),
+            "{under:?}"
+        );
+        assert!(under.mins.x > 140.0 && under.maxs.x < 285.0, "{under:?}");
+        let strike = lines[1].1.bounds();
+        assert!(
+            near((strike.mins.y + strike.maxs.y) / 2.0, 193.0),
+            "{strike:?}"
+        );
+        // The letters it went over (from x 150 to 280).
+        assert!(strike.mins.x > 145.0 && strike.maxs.x < 285.0, "{strike:?}");
+
+        // One undo removes an underline again.
+        let _ = engine.undo(std::time::Instant::now());
+        assert_eq!(highlights(&engine).0.len(), 1);
+    }
+
+    #[test]
+    fn with_the_shift_setting_only_shift_snaps() {
+        use vesper_engine::pens::pensconfig::brushconfig::TextSnap;
+        let (mut engine, config) = note_with_pdf();
+        use_highlighter(&mut engine, &config, true);
+        config.write().pens_config.brush_config.text_snap = TextSnap::WithShift;
+        // Without Shift: as drawn.
+        draw_stroke(&mut engine, &[(185.0, 152.0), (265.0, 150.0)]);
+        assert_eq!(highlights(&engine), (vec![], 1));
+        // With Shift: straight, then snapped onto line 2.
+        draw_stroke_holding(
+            &mut engine,
+            &[(150.0, 195.0), (200.0, 185.0), (280.0, 192.0)],
+            &[ModifierKey::KeyboardShift],
+        );
+        let (rects, freehand) = highlights(&engine);
+        assert_eq!((rects.len(), freehand), (1, 1));
+        assert!(near(rects[0].mins.y, 177.0), "{:?}", rects[0]);
+    }
+
+    #[test]
     fn alt_or_no_text_keeps_the_highlight_freehand() {
         let (mut engine, config) = note_with_pdf();
         use_highlighter(&mut engine, &config, true);

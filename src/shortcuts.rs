@@ -46,6 +46,13 @@ pub const ALL: &[Shortcut] = &[
     shortcut("Tools", "win.tool::select", "Select", &["<Ctrl>4"]),
     shortcut("Tools", "win.tool::shapes", "Shapes", &["<Ctrl>5"]),
     shortcut("Tools", "win.tool::text", "Text", &["<Ctrl>6"]),
+    shortcut(
+        "Tools",
+        "win.tool::verticalspace",
+        "Vertical space",
+        &["<Ctrl>7"],
+    ),
+    shortcut("Tools", "win.tool::laser", "Laser pointer", &["<Ctrl>8"]),
     shortcut("Edit", "win.undo", "Undo", &["<Ctrl>z"]),
     shortcut("Edit", "win.redo", "Redo", &["<Ctrl><Shift>z", "<Ctrl>y"]),
     shortcut("Edit", "win.copy", "Copy", &["<Ctrl>c"]),
@@ -166,9 +173,14 @@ mod tests {
                     seen.push(key.to_string());
                 }
             }
-            // Every tool has one.
+            // Every tool has one ("More tools" through its tools).
             for tool in crate::tools::Tool::ALL {
-                find(&format!("win.tool::{}", tool.id()));
+                if tool != crate::tools::Tool::More {
+                    find(&format!("win.tool::{}", tool.id()));
+                }
+            }
+            for extra in crate::tools::Extra::ALL {
+                find(&format!("win.tool::{}", extra.id()));
             }
         });
     }
