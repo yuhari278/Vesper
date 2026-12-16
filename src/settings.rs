@@ -31,6 +31,8 @@ pub struct Settings {
     pub theme_file: String,
     /// Show pages dark on screen.
     pub dark_pages: DarkPages,
+    /// The pen's pointer over the page.
+    pub pen_pointer: PenPointer,
     /// A finger on a touch screen draws (`false`: it scrolls and zooms).
     pub touch_draws: bool,
     /// Save notes that have a file automatically …
@@ -58,6 +60,7 @@ impl Default for Settings {
             accent: None,
             theme_file: String::new(),
             dark_pages: DarkPages::Off,
+            pen_pointer: PenPointer::Dot,
             touch_draws: false,
             autosave: true,
             autosave_secs: 30,
@@ -87,6 +90,25 @@ pub enum DarkPages {
     On,
     /// When the app looks dark.
     WithDarkStyle,
+}
+
+/// What the pen (stylus) shows over the page with the pen, highlighter
+/// and shapes tools (see `canvas/pointer.rs`). The mouse keeps the normal
+/// pointers.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PenPointer {
+    /// A small dark dot in a light ring.
+    #[default]
+    Dot,
+    /// A small thin cross.
+    Crosshair,
+    /// A dot in the pen's colour, as wide as its line.
+    PenDot,
+    /// Nothing: the ink shows where you write.
+    Hidden,
+    /// The normal arrow (the large crosshair while writing).
+    Arrow,
 }
 
 impl Settings {
