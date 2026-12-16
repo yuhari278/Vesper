@@ -398,7 +398,7 @@ mod tests {
 
     impl Drop for Win {
         fn drop(&mut self) {
-            self.window.destroy();
+            crate::testutil::discard_window(&self.window, &self.state);
         }
     }
 
