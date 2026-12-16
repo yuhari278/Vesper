@@ -1,0 +1,39 @@
+/* Sepia: warm, paper-like and easy on the eyes. */
+:root {
+  --window-bg-color: #f4ecd8;
+  --window-fg-color: #433422;
+  --view-bg-color: #faf4e6;
+  --view-fg-color: #433422;
+  --headerbar-bg-color: #eadfc4;
+  --headerbar-fg-color: #433422;
+  --sidebar-bg-color: #efe4ca;
+  --sidebar-fg-color: #433422;
+  --card-bg-color: #fbf6ea;
+  --card-fg-color: #433422;
+  --popover-bg-color: #fbf6ea;
+  --popover-fg-color: #433422;
+  --dialog-bg-color: #f4ecd8;
+  --dialog-fg-color: #433422;
+  --accent-bg-color: #a0522d;
+  --accent-fg-color: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --window-bg-color: #2b2620;
+    --window-fg-color: #e8dcc4;
+    --view-bg-color: #26221c;
+    --view-fg-color: #e8dcc4;
+    --headerbar-bg-color: #352f27;
+    --headerbar-fg-color: #e8dcc4;
+    --sidebar-bg-color: #312b24;
+    --sidebar-fg-color: #e8dcc4;
+    --card-bg-color: #3a332a;
+    --card-fg-color: #e8dcc4;
+    --popover-bg-color: #3a332a;
+    --popover-fg-color: #e8dcc4;
+    --dialog-bg-color: #352f27;
+    --dialog-fg-color: #e8dcc4;
+    --accent-bg-color: #d08b4e;
+    --accent-fg-color: #2b2620;
+  }
+}

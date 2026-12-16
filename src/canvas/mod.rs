@@ -52,6 +52,11 @@ mod imp {
         pub(super) task_handler: RefCell<Option<glib::JoinHandle<()>>>,
         /// A finger on the touch screen draws (else it scrolls).
         pub(super) touch_draws: Cell<bool>,
+        /// Ink replay is showing (`replay.rs`): the pen and keyboard do
+        /// nothing to the note; scrolling and zooming still work.
+        pub(super) replaying: Cell<bool>,
+        /// Show the note with dark pages (`theme::dark_pages_filter`).
+        pub(super) dark_pages: Cell<bool>,
         /// The crosshair cursor is shown (set only when it changes).
         pub(super) drawing_cursor: Cell<bool>,
         /// Keyboard input, and the input method used while typing in a text
@@ -144,8 +149,16 @@ mod imp {
                 na::point![obj.width() as f64, obj.height() as f64],
             );
             snapshot.push_clip(&graphene::Rect::from_p2d_aabb(bounds));
+            let dark = self.dark_pages.get();
+            if dark {
+                let (matrix, offset) = crate::theme::dark_pages_filter();
+                snapshot.push_color_matrix(&matrix, &offset);
+            }
             if let Err(e) = self.engine.borrow().draw_to_gtk_snapshot(snapshot, bounds) {
                 tracing::error!("drawing the canvas failed: {e:?}");
+            }
+            if dark {
+                snapshot.pop();
             }
             snapshot.pop();
         }
@@ -182,6 +195,18 @@ impl InkCanvas {
     /// Whether a finger on the touch screen draws (Preferences).
     pub fn set_touch_draws(&self, draws: bool) {
         self.imp().touch_draws.set(draws);
+    }
+
+    /// Show the note with dark pages (on screen only; see `theme.rs`).
+    pub fn set_dark_pages(&self, dark: bool) {
+        if self.imp().dark_pages.replace(dark) != dark {
+            self.queue_draw();
+        }
+    }
+
+    /// Ink replay is showing: ignore the pen and keyboard (see `replay.rs`).
+    pub fn set_replaying(&self, replaying: bool) {
+        self.imp().replaying.set(replaying);
     }
 
     /// The pen settings shared with the engine. Write to it to change
@@ -248,6 +273,8 @@ impl InkCanvas {
     /// same place and zoom (when reloading the same note).
     pub fn load_snapshot(&self, snapshot: EngineSnapshot, file: Option<&Path>, keep_view: bool) {
         let view = keep_view.then(|| self.engine_ref().camera.clone());
+        // Another note: an ink replay of the old one ends.
+        self.engine_mut().replay = None;
         let mut flags = self.engine_mut().load_snapshot(snapshot);
         if let Some(camera) = view {
             self.engine_mut().camera = camera;

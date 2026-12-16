@@ -49,7 +49,7 @@ remove
 mkdir -p "$APP_DIR/data" "$PREFIX/bin" "$PREFIX/share/applications" \
     "$PREFIX/share/icons/hicolor/scalable/apps" "$PREFIX/share/mime/packages"
 install -m 755 "$SRC/target/release/vesper" "$APP_DIR/vesper"
-cp -r "$SRC/data/icons" "$SRC/data/fonts" "$APP_DIR/data/"
+cp -r "$SRC/data/icons" "$SRC/data/fonts" "$SRC/data/themes" "$APP_DIR/data/"
 ln -s "$APP_DIR/vesper" "$PREFIX/bin/vesper"
 install -m 644 "$SRC/packaging/linux/$APP_ID.desktop" "$PREFIX/share/applications/"
 install -m 644 "$SRC/data/icons/hicolor/scalable/apps/$APP_ID.svg" \

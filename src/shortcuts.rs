@@ -68,6 +68,7 @@ pub const ALL: &[Shortcut] = &[
     shortcut("View", "win.zoom-out", "Zoom out", &["<Ctrl>minus"]),
     shortcut("View", "win.zoom-reset", "Zoom to 100 %", &["<Ctrl>0"]),
     shortcut("View", "win.toggle-sidebar", "Show or hide notes", &["F9"]),
+    shortcut("View", "win.replay", "Ink replay", &["<Ctrl><Shift>r"]),
     shortcut("View", "win.preferences", "Preferences", &["<Ctrl>comma"]),
 ];
 

@@ -18,16 +18,29 @@ use vesper_compose::builders::{
 };
 use vesper_compose::eventresult::{EventPropagation, EventResult};
 use vesper_compose::penevent::{ModifierKey, PenEvent, PenProgress};
-use vesper_compose::penpath::{Element, Segment};
+use vesper_compose::penpath::{Element, PenPath, Segment};
 
 #[derive(Debug)]
+// Vesper: one per pen; its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 enum BrushState {
     Idle,
     Drawing {
         path_builder: Box<dyn Buildable<Emit = Segment>>,
         current_stroke_key: StrokeKey,
         preview_style: Style,
+        /// Vesper: set once Shift is held: the stroke is a straight line.
+        straight: Option<Straight>,
     },
+}
+
+/// Vesper: a straight line drawn with Shift held.
+#[derive(Debug, Clone, Copy)]
+struct Straight {
+    start: na::Vector2<f64>,
+    /// The firmest pressure so far. The whole line gets it, so it doesn't
+    /// thin out where the pen touches down or lifts.
+    pressure: f64,
 }
 
 #[derive(Debug)]
@@ -111,6 +124,7 @@ impl PenBehaviour for Brush {
                         ),
                         current_stroke_key,
                         preview_style,
+                        straight: None,
                     };
 
                     EventResult {
@@ -137,39 +151,82 @@ impl PenBehaviour for Brush {
                 },
                 PenEvent::Cancel,
             ) => {
-                if let Some(Stroke::BrushStroke(brushstroke)) =
-                    engine_view.store.get_stroke_mut(*current_stroke_key)
-                {
-                    brushstroke.style = engine_view
-                        .config
-                        .pens_config
-                        .brush_config
-                        .style_for_current_options();
-                }
-
-                // Finish up the last stroke
-                engine_view
-                    .store
-                    .update_geometry_for_stroke(*current_stroke_key);
-                engine_view.store.regenerate_rendering_for_stroke_threaded(
-                    engine_view.tasks_tx.clone(),
-                    *current_stroke_key,
-                    engine_view.camera.viewport(),
-                    engine_view.camera.image_scale(),
-                );
-                widget_flags |= engine_view
-                    .document
-                    .resize_autoexpand(engine_view.store, engine_view.camera);
-
+                widget_flags |= finish_stroke(engine_view, *current_stroke_key, false);
                 self.state = BrushState::Idle;
-
-                widget_flags |= engine_view.store.record(Instant::now());
-                widget_flags.store_modified = true;
 
                 EventResult {
                     handled: true,
                     propagate: EventPropagation::Stop,
                     progress: PenProgress::Finished,
+                }
+            }
+            // Vesper: Shift held (now or earlier in this stroke): a straight line.
+            (
+                BrushState::Drawing {
+                    current_stroke_key,
+                    straight,
+                    ..
+                },
+                pen_event,
+            ) if straight.is_some() || shift_held(&pen_event) => {
+                let key = *current_stroke_key;
+                let straight = straight.get_or_insert_with(|| {
+                    // Start where the stroke started.
+                    let start = match engine_view.store.get_stroke_ref(key) {
+                        Some(Stroke::BrushStroke(brushstroke)) => brushstroke.path.start,
+                        _ => Element::default(),
+                    };
+                    Straight {
+                        start: start.pos,
+                        pressure: start.pressure,
+                    }
+                });
+                match pen_event {
+                    PenEvent::Down { element, .. } | PenEvent::Up { element, .. } => {
+                        straight.pressure = straight.pressure.max(element.pressure);
+                        let end = straight_line_end(straight.start, element.pos);
+                        let path = PenPath::new_w_segments(
+                            Element::new(straight.start, straight.pressure),
+                            [Segment::LineTo {
+                                end: Element::new(end, straight.pressure),
+                            }],
+                        );
+                        if let Some(Stroke::BrushStroke(brushstroke)) =
+                            engine_view.store.get_stroke_mut(key)
+                        {
+                            brushstroke.replace_path(path);
+                        }
+                        widget_flags.redraw = true;
+                        widget_flags.store_modified = true;
+
+                        if matches!(pen_event, PenEvent::Up { .. }) {
+                            let snap_to_text = is_marker(engine_view) && !alt_held(&pen_event);
+                            widget_flags |= finish_stroke(engine_view, key, snap_to_text);
+                            self.state = BrushState::Idle;
+                            EventResult {
+                                handled: true,
+                                propagate: EventPropagation::Stop,
+                                progress: PenProgress::Finished,
+                            }
+                        } else {
+                            engine_view.store.update_geometry_for_stroke(key);
+                            engine_view.store.regenerate_rendering_for_stroke(
+                                key,
+                                engine_view.camera.viewport(),
+                                engine_view.camera.image_scale(),
+                            );
+                            EventResult {
+                                handled: true,
+                                propagate: EventPropagation::Stop,
+                                progress: PenProgress::InProgress,
+                            }
+                        }
+                    }
+                    _ => EventResult {
+                        handled: false,
+                        propagate: EventPropagation::Proceed,
+                        progress: PenProgress::InProgress,
+                    },
                 }
             }
             (
@@ -182,10 +239,7 @@ impl PenBehaviour for Brush {
             ) => {
                 // Vesper: a finished highlight snaps to PDF text, unless
                 // Alt is held.
-                let snap_to_text = engine_view.config.pens_config.brush_config.style
-                    == BrushStyle::Marker
-                    && !matches!(&pen_event, PenEvent::Up { modifier_keys, .. }
-                        if modifier_keys.contains(&ModifierKey::KeyboardAlt));
+                let snap_to_text = is_marker(engine_view) && !alt_held(&pen_event);
                 let builder_result =
                     path_builder.handle_event(pen_event, now, Constraints::default());
                 let handled = builder_result.handled;
@@ -235,46 +289,9 @@ impl PenBehaviour for Brush {
                             );
                         }
 
-                        if let Some(Stroke::BrushStroke(brushstroke)) =
-                            engine_view.store.get_stroke_mut(*current_stroke_key)
-                        {
-                            brushstroke.style = engine_view
-                                .config
-                                .pens_config
-                                .brush_config
-                                .style_for_current_options();
-                        }
-
-                        // Finish up the last stroke
-                        engine_view
-                            .store
-                            .update_geometry_for_stroke(*current_stroke_key);
-                        let mut finished = vec![*current_stroke_key];
-                        if snap_to_text {
-                            let snapped = crate::pdftext::snap_highlight(
-                                engine_view.store,
-                                *current_stroke_key,
-                            );
-                            if !snapped.is_empty() {
-                                finished = snapped;
-                            }
-                        }
-                        for key in finished {
-                            engine_view.store.regenerate_rendering_for_stroke_threaded(
-                                engine_view.tasks_tx.clone(),
-                                key,
-                                engine_view.camera.viewport(),
-                                engine_view.camera.image_scale(),
-                            );
-                        }
-                        widget_flags |= engine_view
-                            .document
-                            .resize_autoexpand(engine_view.store, engine_view.camera);
-
+                        widget_flags |=
+                            finish_stroke(engine_view, *current_stroke_key, snap_to_text);
                         self.state = BrushState::Idle;
-
-                        widget_flags |= engine_view.store.record(Instant::now());
-                        widget_flags.store_modified = true;
 
                         PenProgress::Finished
                     }
@@ -302,6 +319,9 @@ impl DrawableOnDoc for Brush {
 
         match &self.state {
             BrushState::Idle => None,
+            BrushState::Drawing {
+                straight: Some(_), ..
+            } => None,
             BrushState::Drawing { path_builder, .. } => {
                 path_builder.bounds(&style, engine_view.camera.zoom())
             }
@@ -317,6 +337,10 @@ impl DrawableOnDoc for Brush {
 
         match &self.state {
             BrushState::Idle => {}
+            // Vesper: a straight line is drawn as the stroke itself.
+            BrushState::Drawing {
+                straight: Some(_), ..
+            } => {}
             BrushState::Drawing {
                 path_builder,
                 preview_style,
@@ -370,5 +394,124 @@ fn new_builder(
         PenPathBuilderType::Simple => Box::new(PenPathSimpleBuilder::start(element, now)),
         PenPathBuilderType::Curved => Box::new(PenPathCurvedBuilder::start(element, now)),
         PenPathBuilderType::Modeled => Box::new(PenPathModeledBuilder::start(element, now)),
+    }
+}
+
+fn is_marker(engine_view: &EngineViewMut) -> bool {
+    engine_view.config.pens_config.brush_config.style == BrushStyle::Marker
+}
+
+fn modifier_held(event: &PenEvent, key: ModifierKey) -> bool {
+    match event {
+        PenEvent::Down { modifier_keys, .. }
+        | PenEvent::Up { modifier_keys, .. }
+        | PenEvent::Proximity { modifier_keys, .. }
+        | PenEvent::KeyPressed { modifier_keys, .. } => modifier_keys.contains(&key),
+        PenEvent::Text { .. } | PenEvent::Cancel => false,
+    }
+}
+
+/// Vesper: Shift draws a straight line.
+fn shift_held(event: &PenEvent) -> bool {
+    modifier_held(event, ModifierKey::KeyboardShift)
+}
+
+/// Vesper: Alt keeps a highlight freehand (no snapping to PDF text).
+fn alt_held(event: &PenEvent) -> bool {
+    modifier_held(event, ModifierKey::KeyboardAlt)
+}
+
+/// Vesper: where a straight line from `start` towards the pen `tip` ends.
+/// Within [`STRAIGHT_SNAP`] of a multiple of 15° (level, upright, 45°, …)
+/// it lies exactly on that angle; otherwise it goes straight to the tip.
+fn straight_line_end(start: na::Vector2<f64>, tip: na::Vector2<f64>) -> na::Vector2<f64> {
+    let d = tip - start;
+    let length = d.norm();
+    if length == 0.0 {
+        return tip;
+    }
+    let angle = d.y.atan2(d.x);
+    let step = 15f64.to_radians();
+    let snapped = (angle / step).round() * step;
+    if (angle - snapped).abs() <= STRAIGHT_SNAP.to_radians() {
+        start + na::vector![snapped.cos(), snapped.sin()] * length
+    } else {
+        tip
+    }
+}
+
+/// Vesper: how close (in degrees) a straight line must be to snap.
+const STRAIGHT_SNAP: f64 = 3.0;
+
+/// Finish the stroke being drawn: its final style and geometry, rendering,
+/// one undo step. A highlight over PDF text becomes rectangles if
+/// `snap_to_text`.
+fn finish_stroke(
+    engine_view: &mut EngineViewMut,
+    key: StrokeKey,
+    snap_to_text: bool,
+) -> WidgetFlags {
+    let mut widget_flags = WidgetFlags::default();
+    if let Some(Stroke::BrushStroke(brushstroke)) = engine_view.store.get_stroke_mut(key) {
+        brushstroke.style = engine_view
+            .config
+            .pens_config
+            .brush_config
+            .style_for_current_options();
+    }
+
+    engine_view.store.update_geometry_for_stroke(key);
+    let mut finished = vec![key];
+    if snap_to_text {
+        let snapped = crate::pdftext::snap_highlight(engine_view.store, key);
+        if !snapped.is_empty() {
+            finished = snapped;
+        }
+    }
+    for key in finished {
+        engine_view.store.regenerate_rendering_for_stroke_threaded(
+            engine_view.tasks_tx.clone(),
+            key,
+            engine_view.camera.viewport(),
+            engine_view.camera.image_scale(),
+        );
+    }
+    widget_flags |= engine_view
+        .document
+        .resize_autoexpand(engine_view.store, engine_view.camera);
+    widget_flags |= engine_view.store.record(Instant::now());
+    widget_flags.store_modified = true;
+    widget_flags
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn straight_lines_snap_near_15_degree_steps() {
+        let start = na::vector![10.0, 10.0];
+        // 2° off level: snaps to level, same length.
+        let tip = start
+            + na::vector![
+                100.0 * 2f64.to_radians().cos(),
+                100.0 * 2f64.to_radians().sin()
+            ];
+        let end = straight_line_end(start, tip);
+        assert!((end.y - start.y).abs() < 1e-9);
+        assert!(((end - start).norm() - 100.0).abs() < 1e-9);
+        // 44° snaps to 45°.
+        let a = 44f64.to_radians();
+        let end = straight_line_end(start, start + na::vector![a.cos(), a.sin()] * 50.0);
+        assert!(((end.y - start.y) - (end.x - start.x)).abs() < 1e-9);
+        // 7° is between steps (0° and 15°): stays free.
+        let a = 7f64.to_radians();
+        let tip = start + na::vector![a.cos(), a.sin()] * 50.0;
+        assert_eq!(straight_line_end(start, tip), tip);
+        // Upright, pointing up.
+        let end = straight_line_end(start, na::vector![11.0, -90.0]);
+        assert!((end.x - start.x).abs() < 1e-9 && end.y < start.y);
+        // No movement yet.
+        assert_eq!(straight_line_end(start, start), start);
     }
 }

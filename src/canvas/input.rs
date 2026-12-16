@@ -186,7 +186,12 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
         canvas,
         #[upgrade_or]
         glib::Propagation::Proceed,
-        move |_, key, _raw, modifiers| handle_key_pressed(&canvas, key, modifiers)
+        move |_, key, _raw, modifiers| {
+            if canvas.imp().replaying.get() {
+                return glib::Propagation::Proceed;
+            }
+            handle_key_pressed(&canvas, key, modifiers)
+        }
     ));
     canvas.add_controller(keys.clone());
 
@@ -226,7 +231,10 @@ fn handle_pointer_event(
     // Fingers draw only if chosen in Preferences (else touch is for
     // pan/zoom), and we ignore pointer events that GTK emulates from touch.
     let touch = is_touch_event(event);
-    if (touch && !canvas.imp().touch_draws.get()) || event.is_pointer_emulated() {
+    if (touch && !canvas.imp().touch_draws.get())
+        || event.is_pointer_emulated()
+        || canvas.imp().replaying.get()
+    {
         return (glib::Propagation::Proceed, pen_state);
     }
 

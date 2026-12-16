@@ -53,6 +53,8 @@ pub struct AppState {
     /// For a note imported from Rnote and not saved yet: where Save
     /// suggests putting it (next to the `.rnote`, as `.vspr`).
     pub import_name: RefCell<Option<PathBuf>>,
+    /// Ink replay and its bar at the bottom.
+    pub replay: Rc<crate::replay::Replay>,
 }
 
 pub type State = Rc<AppState>;
@@ -132,6 +134,9 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     file_section.append(Some("Earlier Versions…"), Some("win.versions"));
     file_section.append(Some("Import Rnote Note…"), Some("win.import-rnote"));
     menu.append_section(None, &file_section);
+    let view_section = gio::Menu::new();
+    view_section.append(Some("Ink Replay"), Some("win.replay"));
+    menu.append_section(None, &view_section);
     let insert_section = gio::Menu::new();
     insert_section.append(Some("Import PDF or Picture…"), Some("win.import"));
     insert_section.append(Some("Paste"), Some("win.paste"));
@@ -203,6 +208,8 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     main.add_top_bar(&header);
     main.add_top_bar(&toolbar.widget);
     main.set_content(Some(&canvas));
+    let replay = crate::replay::Replay::new(&canvas);
+    main.add_bottom_bar(&replay.bar);
 
     let split = adw::OverlaySplitView::builder()
         .sidebar(&sidebar.widget)
@@ -245,6 +252,7 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
         warned_stamp: Cell::new(None),
         file_monitor: RefCell::new(None),
         import_name: RefCell::new(None),
+        replay,
     });
 
     // --- Actions (menu items, buttons and keyboard shortcuts) -------------
@@ -318,6 +326,15 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     });
     add_action(&state, "preferences", crate::preferences::show);
     add_action(&state, "versions", document::show_versions);
+    add_action(&state, "replay", |s| {
+        if s.replay.is_active() {
+            s.replay.stop();
+        } else if !s.replay.start() {
+            s.toasts.add_toast(adw::Toast::new(
+                "Nothing to replay yet: this note has no writing",
+            ));
+        }
+    });
     add_action(&state, "import-rnote", |s| {
         document::spawn(s, document::import_rnote_dialog)
     });
@@ -398,9 +415,18 @@ pub fn build(app: &adw::Application, file: Option<std::path::PathBuf>) -> adw::A
     apply_shortcuts(&state);
     {
         let settings = state.settings.borrow();
-        crate::preferences::apply_theme(settings.theme);
+        crate::theme::apply_all(&settings, &state.canvas);
         state.canvas.set_touch_draws(settings.touch_draws);
     }
+    // "Dark pages when the app is dark" follows the system's light/dark.
+    adw::StyleManager::default().connect_dark_notify(glib::clone!(
+        #[weak]
+        state,
+        move |_| {
+            let setting = state.settings.borrow().dark_pages;
+            crate::theme::apply_dark_pages(&state.canvas, setting);
+        }
+    ));
 
     // Ask before closing if a never-saved note would be lost. This closure
     // also keeps `state` alive for as long as the window exists.

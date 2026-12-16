@@ -18,6 +18,7 @@ pub mod fileformats;
 pub mod image;
 pub mod pdftext; // Vesper
 pub mod pens;
+pub mod replay; // Vesper
 pub mod selectioncollision;
 pub mod snap;
 pub mod store;

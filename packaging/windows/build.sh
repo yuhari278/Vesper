@@ -40,7 +40,7 @@ mkdir -p "$DIST/bin" "$DIST/lib" "$DIST/share/glib-2.0" "$DIST/share/icons" "$DI
 
 cp "$SRC/target/release/vesper.exe" "$DIST/bin/"
 mkdir -p "$DIST/bin/data"
-cp -r "$SRC/data/icons" "$SRC/data/fonts" "$DIST/bin/data/"
+cp -r "$SRC/data/icons" "$SRC/data/fonts" "$SRC/data/themes" "$DIST/bin/data/"
 
 # Picture loaders (GTK draws SVG icons with them).
 cp -r "$PREFIX/lib/gdk-pixbuf-2.0" "$DIST/lib/"

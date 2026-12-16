@@ -19,6 +19,8 @@ packaging/linux/install.sh
 ```
 Uninstall with `packaging/linux/install.sh --remove`. `PREFIX=/other/dir` installs elsewhere. The program lives in `~/.local/lib/vesper/`, with its `data/` folder next to it.
 
+**A .deb package** (for releases): `packaging/linux/build-deb.sh` builds `dist/vesper_<version>_amd64.deb`, installed with `sudo apt install ./dist/vesper_<version>_amd64.deb`. Its dependencies come from the libraries the program uses, so it installs on the Ubuntu it was built on and newer. Released packages are on https://github.com/yuhari278/Vesper/releases.
+
 ## Windows 10 / 11
 
 1. Install MSYS2 from https://www.msys2.org and open the **MSYS2 UCRT64** terminal.
