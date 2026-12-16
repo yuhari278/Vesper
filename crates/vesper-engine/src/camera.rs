@@ -76,8 +76,11 @@ impl Camera {
     pub const ZOOM_MIN: f64 = 0.2;
     pub const ZOOM_MAX: f64 = 6.0;
     pub const ZOOM_DEFAULT: f64 = 1.0;
-    // The zoom timeout time.
-    pub const ZOOM_TIMEOUT: Duration = Duration::from_millis(400);
+    /// How long after the last zoom step the page is drawn sharp at the new
+    /// zoom (until then the old drawing is stretched). Vesper: 200 ms
+    /// instead of Rnote's 400 ms; each step starts the wait again, so it
+    /// still doesn't fire in the middle of a pinch or between wheel clicks.
+    pub const ZOOM_TIMEOUT: Duration = Duration::from_millis(200);
     // when performing a drag - zoom 0.5% zoom for every pixel in y dir
     pub const DRAG_ZOOM_MAGN_ZOOM_FACTOR: f64 = 0.005;
     pub const OVERSHOOT_HORIZONTAL: f64 = 96.0;

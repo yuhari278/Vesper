@@ -21,5 +21,6 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | U6 | [Tabs for several open notes](U6-tabs.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
 | U7 | [A small pen pointer](U7-pen-pointer.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
 | U8 | [Quick wins: underline/strike-through, vertical space, laser, better lasso](U8-quick-wins.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
+| U9 | [Faster undo, redo, scrolling and zoom](U9-speed-ups.md) | ✅ Done (measured) · ⚠️ try it |
 
 Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).

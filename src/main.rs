@@ -27,6 +27,8 @@ mod settings;
 mod shapes_text;
 mod shortcuts;
 mod sidebar;
+#[cfg(test)]
+mod speedtest;
 mod tabs;
 #[cfg(test)]
 mod testutil;

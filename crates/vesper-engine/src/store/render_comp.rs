@@ -15,6 +15,10 @@ use vesper_compose::shapes::Shapeable;
 /// The tolerance where check between scale-factors are considered "equal".
 pub(crate) const RENDER_IMAGE_SCALE_TOLERANCE: f64 = 0.01;
 
+/// Vesper: how far outside the view (in view sizes, on each side) strokes
+/// keep their drawing. Further away it is dropped to save memory.
+pub(crate) const KEEP_RENDERING_MARGIN_FACTOR: f64 = 1.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RenderCompState {
     Complete,
@@ -274,6 +278,16 @@ impl StrokeStore {
             let stroke_bounds = stroke.bounds();
             let viewport_extended =
                 viewport.extend_by(viewport.extents() * image::VIEWPORT_EXTENTS_MARGIN_FACTOR);
+
+            // Vesper: a stroke just outside keeps its drawing, so scrolling
+            // back doesn't draw it again (Rnote dropped it at once).
+            if !viewport_extended.intersects(&stroke_bounds)
+                && viewport
+                    .extend_by(viewport.extents() * KEEP_RENDERING_MARGIN_FACTOR)
+                    .intersects(&stroke_bounds)
+            {
+                return;
+            }
 
             // skip and clear image buffer if stroke is not in viewport
             if !viewport_extended.intersects(&stroke_bounds) {

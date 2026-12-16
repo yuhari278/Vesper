@@ -173,20 +173,46 @@ impl StrokeStore {
 
     /// Import the given history entry and replaces the current state with it.
     fn import_history_entry(&mut self, history_entry: HistoryEntry) {
-        self.stroke_components = Arc::clone(&history_entry.stroke_components);
+        let old_strokes = std::mem::replace(
+            &mut self.stroke_components,
+            Arc::clone(&history_entry.stroke_components),
+        );
         self.trash_components = Arc::clone(&history_entry.trash_components);
         self.chrono_components = Arc::clone(&history_entry.chrono_components);
         self.chrono_counter = history_entry.chrono_counter;
 
-        // Since we don't store the rtree in the history, we need to rebuild it.
-        self.rebuild_rtree();
+        // The rtree is not in the history. Vesper: update it for only the
+        // strokes that changed, unless many did.
+        let changed = changed_strokes(&old_strokes, &self.stroke_components);
+        let removed = old_strokes
+            .iter()
+            .filter(|(key, old)| {
+                self.stroke_components
+                    .get(*key)
+                    .is_none_or(|new| !Arc::ptr_eq(old, new))
+            })
+            .collect::<Vec<_>>();
+        if changed.len() + removed.len() > 64 {
+            self.rebuild_rtree();
+        } else {
+            for (key, old) in removed {
+                self.key_tree.remove_with_key_and_bounds(key, old.bounds());
+            }
+            for &key in &changed {
+                self.key_tree
+                    .insert_with_key(key, self.stroke_components[key].bounds());
+            }
+        }
         self.rebuild_selection_components_slotmap();
         // Rebuild but retain the render components for the strokes that are found in the history entry.
         // This ensures that we are able to continue displaying the strokes after undo/redo while they are rerendered.
         self.rebuild_retain_valid_keys_render_components();
 
-        let all_strokes = self.stroke_keys_unordered();
-        self.set_rendering_dirty_for_strokes(&all_strokes);
+        // Vesper: only strokes that differ from what is shown need drawing
+        // again. A stroke that is the same `Arc` in both states is unchanged
+        // (any change makes a new one), so its drawing is still right. Rnote
+        // drew every stroke again, which made undo slow in big notes.
+        self.set_rendering_dirty_for_strokes(&changed);
     }
 
     /// Record the current state and save it in the history.
@@ -367,5 +393,91 @@ impl StrokeStore {
         self.key_tree.clear();
 
         widget_flags
+    }
+}
+
+/// Vesper: the strokes in `new` that are not the very same stroke in `old`.
+fn changed_strokes(
+    old: &SlotMap<StrokeKey, Arc<Stroke>>,
+    new: &SlotMap<StrokeKey, Arc<Stroke>>,
+) -> Vec<StrokeKey> {
+    new.iter()
+        .filter(|(key, stroke)| old.get(*key).is_none_or(|old| !Arc::ptr_eq(old, stroke)))
+        .map(|(key, _)| key)
+        .collect()
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use super::render_comp::RenderCompState;
+    use crate::strokes::ShapeStroke;
+    use p2d::bounding_volume::Aabb;
+    use vesper_compose::Style;
+    use vesper_compose::shapes::{Rectangle, Shape};
+
+    fn rect(x: f64) -> Stroke {
+        Stroke::ShapeStroke(ShapeStroke::new(
+            Shape::Rectangle(Rectangle::from_corners(
+                na::vector![x, 0.0],
+                na::vector![x + 10.0, 10.0],
+            )),
+            Style::default(),
+        ))
+    }
+
+    /// The keys the rtree finds everywhere, sorted, against the strokes.
+    fn tree_matches_strokes(store: &StrokeStore) {
+        let everywhere = Aabb::new(na::point![-1e6, -1e6], na::point![1e6, 1e6]);
+        let mut found = store.key_tree.keys_intersecting_bounds(everywhere);
+        let mut keys = store.stroke_components.keys().collect::<Vec<_>>();
+        found.sort();
+        keys.sort();
+        assert_eq!(found, keys);
+        for key in keys {
+            let bounds = store.stroke_components[key].bounds();
+            assert!(store.key_tree.keys_intersecting_bounds(bounds).contains(&key));
+        }
+    }
+
+    #[test]
+    fn undo_and_redo_keep_the_rtree_right_and_draw_only_changes() {
+        let now = Instant::now();
+        let mut store = StrokeStore::default();
+        let keys = (0..10)
+            .map(|i| store.insert_stroke(rect(f64::from(i) * 20.0), None))
+            .collect::<Vec<_>>();
+        let _ = store.record(now);
+        // Move one stroke, add one, remove one.
+        store.translate_strokes(&keys[2..3], na::vector![0.0, 500.0]);
+        store.update_geometry_for_stroke(keys[2]);
+        let added = store.insert_stroke(rect(1000.0), None);
+        store.remove_stroke(keys[5]);
+        let _ = store.record(now);
+        for key in store.render_components.keys().collect::<Vec<_>>() {
+            store.render_components[key].state = RenderCompState::Complete;
+        }
+
+        let _ = store.undo(now);
+        tree_matches_strokes(&store);
+        let dirty = |store: &StrokeStore| {
+            let mut d = store
+                .render_components
+                .iter()
+                .filter(|(_, c)| c.state == RenderCompState::Dirty)
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>();
+            d.sort();
+            d
+        };
+        // The moved stroke and the one back from removal.
+        let mut expected = vec![keys[2], keys[5]];
+        expected.sort();
+        assert_eq!(dirty(&store), expected);
+
+        let _ = store.redo(now);
+        tree_matches_strokes(&store);
+        assert!(dirty(&store).contains(&added));
+        assert!(!store.stroke_components.contains_key(keys[5]));
     }
 }
