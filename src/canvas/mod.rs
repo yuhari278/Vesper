@@ -13,6 +13,9 @@
 
 mod input;
 mod pointer;
+mod scrolling;
+
+pub use scrolling::{CSS as SCROLL_BARS_CSS, with_scroll_bars};
 
 use gtk4::{glib, graphene, prelude::*, subclass::prelude::*};
 use p2d::bounding_volume::{Aabb, BoundingVolume};
@@ -65,6 +68,13 @@ mod imp {
         /// Keyboard input, and the input method used while typing in a text
         /// box (accents, compose key, other scripts). Set up in `input.rs`.
         pub(super) keys: RefCell<Option<(gtk4::EventControllerKey, gtk4::IMMulticontext)>>,
+        /// The scroll bars over the canvas (see `scrolling.rs`).
+        pub(super) scroll_bars: RefCell<Option<std::rc::Rc<scrolling::ScrollBars>>>,
+        /// A glide after a flick: its speed now, and whether it runs.
+        pub(super) glide_velocity: Cell<na::Vector2<f64>>,
+        pub(super) gliding: Cell<bool>,
+        /// Wheel and touchpad scrolling, times normal (Preferences).
+        pub(super) scroll_speed: Cell<f64>,
     }
 
     #[glib::object_subclass]
@@ -83,6 +93,7 @@ mod imp {
             obj.set_vexpand(true);
             obj.set_focusable(true); // needed to receive key presses
             obj.set_overflow(gtk4::Overflow::Hidden);
+            self.scroll_speed.set(1.0);
 
             // Give the engine its settings.
             let flags = self
@@ -144,6 +155,7 @@ mod imp {
                 let _ = engine.update_content_rendering_current_viewport();
             }
             drop(engine);
+            obj.sync_scroll_bars();
             obj.queue_draw();
         }
 

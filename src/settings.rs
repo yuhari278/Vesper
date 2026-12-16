@@ -39,6 +39,8 @@ pub struct Settings {
     pub renderer: Renderer,
     /// A finger on a touch screen draws (`false`: it scrolls and zooms).
     pub touch_draws: bool,
+    /// How far the mouse wheel and touchpad scroll.
+    pub scroll_speed: ScrollSpeed,
     /// Save notes that have a file automatically …
     pub autosave: bool,
     /// … this many seconds after a change.
@@ -68,6 +70,7 @@ impl Default for Settings {
             highlight_snap: HighlightSnap::Automatic,
             renderer: Renderer::Automatic,
             touch_draws: false,
+            scroll_speed: ScrollSpeed::Normal,
             autosave: true,
             autosave_secs: 30,
             shortcuts: BTreeMap::new(),
@@ -149,6 +152,30 @@ impl HighlightSnap {
         match self {
             HighlightSnap::Automatic => TextSnap::Automatic,
             HighlightSnap::WithShift => TextSnap::WithShift,
+        }
+    }
+}
+
+/// How far the mouse wheel and touchpad scroll.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollSpeed {
+    Slow,
+    /// One wheel click: 120 pixels.
+    #[default]
+    Normal,
+    Fast,
+    VeryFast,
+}
+
+impl ScrollSpeed {
+    /// Times the normal distance.
+    pub fn factor(self) -> f64 {
+        match self {
+            ScrollSpeed::Slow => 0.5,
+            ScrollSpeed::Normal => 1.0,
+            ScrollSpeed::Fast => 2.0,
+            ScrollSpeed::VeryFast => 3.0,
         }
     }
 }

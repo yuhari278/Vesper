@@ -1,7 +1,7 @@
 //! The Preferences window (menu → Preferences, Ctrl+,): look, touch screen,
 //! autosave and keyboard shortcuts. Every change applies and is saved at once.
 
-use crate::settings::{DarkPages, HighlightSnap, PenPointer, Renderer, Theme};
+use crate::settings::{DarkPages, HighlightSnap, PenPointer, Renderer, ScrollSpeed, Theme};
 use crate::shortcuts::{self, Shortcut};
 use crate::window::State;
 use adw::prelude::*;
@@ -194,8 +194,37 @@ fn general_page(state: &State) -> adw::PreferencesPage {
 
     // Touch screen
     let touch = adw::PreferencesGroup::builder()
-        .title("Touch screen")
+        .title("Scrolling and touch")
         .build();
+    const SPEEDS: [(ScrollSpeed, &str); 4] = [
+        (ScrollSpeed::Slow, "Slow"),
+        (ScrollSpeed::Normal, "Normal"),
+        (ScrollSpeed::Fast, "Fast"),
+        (ScrollSpeed::VeryFast, "Very fast"),
+    ];
+    let speed = adw::ComboRow::builder()
+        .title("Scroll speed")
+        .subtitle("How far the mouse wheel and touchpad move the page")
+        .model(&gtk4::StringList::new(&SPEEDS.map(|t| t.1)))
+        .selected(
+            SPEEDS
+                .iter()
+                .position(|t| t.0 == settings.scroll_speed)
+                .unwrap_or(1) as u32,
+        )
+        .build();
+    speed.connect_selected_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            let setting = SPEEDS[row.selected() as usize % SPEEDS.len()].0;
+            for note in state.notes() {
+                note.canvas.set_scroll_speed(setting.factor());
+            }
+            change(&state, |s| s.scroll_speed = setting);
+        }
+    ));
+    touch.add(&speed);
     let draw = adw::SwitchRow::builder()
         .title("Draw with your finger")
         .subtitle(

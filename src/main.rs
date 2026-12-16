@@ -185,7 +185,8 @@ pub fn data_dir() -> std::path::PathBuf {
 /// `VESPER_SCREENSHOT_SIZE=1200x800` sets the window size first,
 /// `VESPER_SCREENSHOT_TOOL=select` picks a tool,
 /// `VESPER_SCREENSHOT_IMPORT=file.pdf` imports a file,
-/// `VESPER_SCREENSHOT_ACTION=preferences` runs a window action.
+/// `VESPER_SCREENSHOT_ACTION=preferences` runs a window action,
+/// `VESPER_SCREENSHOT_SCROLL=2000` scrolls down that many pixels.
 #[cfg(debug_assertions)]
 mod debug_screenshot {
     use adw::prelude::*;
@@ -219,6 +220,17 @@ mod debug_screenshot {
             let window = window.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
                 let _ = WidgetExt::activate_action(&window, &format!("win.{action}"), None);
+            });
+        }
+        // Optional: VESPER_SCREENSHOT_SCROLL=2000 scrolls down that far.
+        if let Some(dy) = std::env::var("VESPER_SCREENSHOT_SCROLL")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+        {
+            let window = window.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
+                let _ =
+                    WidgetExt::activate_action(&window, "win.debug-scroll", Some(&dy.to_variant()));
             });
         }
         let (app, window) = (app.clone(), window.clone());

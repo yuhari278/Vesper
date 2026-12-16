@@ -163,7 +163,10 @@ fn speed() {
                 let mut engine = engine();
                 let _ = engine.load_snapshot(snapshot);
                 let name = path.file_stem().unwrap().to_string_lossy().to_string();
-                println!("{name}: opened in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+                println!(
+                    "{name}: opened in {:.0} ms",
+                    start.elapsed().as_secs_f64() * 1000.0
+                );
                 Run::new(engine).measure(&name);
             }
         }
@@ -199,7 +202,11 @@ fn undo_and_redo_draw_only_what_changed() {
         run.settle(Instant::now(), Duration::ZERO);
 
         let _ = run.engine.undo(Instant::now());
-        assert_eq!(run.engine.rendering_pending(), (0, 0), "nothing to draw after undo");
+        assert_eq!(
+            run.engine.rendering_pending(),
+            (0, 0),
+            "nothing to draw after undo"
+        );
         let _ = run.engine.redo(Instant::now());
         let (busy, dirty) = run.engine.rendering_pending();
         assert_eq!(busy + dirty, 1, "only the stroke that came back");

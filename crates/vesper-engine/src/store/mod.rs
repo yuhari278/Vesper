@@ -409,8 +409,8 @@ fn changed_strokes(
 
 #[cfg(test)]
 mod history_tests {
-    use super::*;
     use super::render_comp::RenderCompState;
+    use super::*;
     use crate::strokes::ShapeStroke;
     use p2d::bounding_volume::Aabb;
     use vesper_compose::Style;
@@ -436,7 +436,12 @@ mod history_tests {
         assert_eq!(found, keys);
         for key in keys {
             let bounds = store.stroke_components[key].bounds();
-            assert!(store.key_tree.keys_intersecting_bounds(bounds).contains(&key));
+            assert!(
+                store
+                    .key_tree
+                    .keys_intersecting_bounds(bounds)
+                    .contains(&key)
+            );
         }
     }
 

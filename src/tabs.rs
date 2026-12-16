@@ -126,6 +126,7 @@ pub fn add(state: &State) -> NoteRef {
         crate::theme::apply_dark_pages(&canvas, settings.dark_pages);
         canvas.set_touch_draws(settings.touch_draws);
         canvas.set_pen_pointer(settings.pen_pointer);
+        canvas.set_scroll_speed(settings.scroll_speed.factor());
     }
     let replay = crate::replay::Replay::new(&canvas);
     let note = Rc::new(Note {
@@ -140,7 +141,7 @@ pub fn add(state: &State) -> NoteRef {
     });
 
     let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    content.append(&canvas);
+    content.append(&crate::canvas::with_scroll_bars(&canvas));
     content.append(&replay.bar);
     state.toolbar.follow(&canvas);
     crate::imexport::setup_drop_target(state, &canvas);
