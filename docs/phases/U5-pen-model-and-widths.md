@@ -71,3 +71,8 @@ width and no preset is lit.
 - Drag the width slider and type a width like `3.5`; restart Vesper and
   check it is remembered.
 - Same for highlighter, eraser and shapes.
+
+## Release v0.2.0
+U4 + U5 were merged (PR #1) and published as the **v0.2.0 pre-release**
+with `vesper_0.2.0_amd64.deb`, built from a clean copy of main:
+https://github.com/yuhari278/Vesper/releases/tag/v0.2.0
