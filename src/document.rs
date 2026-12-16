@@ -806,6 +806,11 @@ mod protection_tests {
 
     /// A window that was started with `file` (like `vesper file`).
     fn open_window(file: &Path) -> Open {
+        // Only this note: no tabs left from other tests.
+        let mut settings = crate::settings::Settings::load();
+        settings.open_tabs.clear();
+        settings.recent_files.clear();
+        settings.save();
         let app = crate::testutil::test_app();
         let (window, state) = crate::window::build_with_state(&app, vec![file.to_path_buf()]);
         let canvas = find::<InkCanvas>(window.upcast_ref()).unwrap();

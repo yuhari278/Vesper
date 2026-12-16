@@ -11,6 +11,7 @@ use crate::testutil::{block_on, draw_stroke, tiny_pdf};
 use std::time::{Duration, Instant};
 use vesper_engine::Engine;
 use vesper_engine::engine::{EngineConfigShared, EngineTask, EngineTaskReceiver};
+use vesper_engine::pens::PenStyle;
 
 /// The window the measurements use (like a laptop screen).
 const VIEW: (f64, f64) = (1300.0, 900.0);
@@ -271,4 +272,26 @@ fn a_stroke_changed_off_screen_is_drawn_when_scrolled_into_view() {
         let (_, waiting_in_view) = run.engine.rendering_pending();
         assert_eq!(waiting_in_view, 0, "a stroke in view was left undrawn");
     });
+}
+
+/// The eraser takes away a stroke it rubs over (the whole stroke, the
+/// default), leaves others alone, and undo brings it back.
+#[test]
+fn the_eraser_removes_what_it_touches_and_undo_brings_it_back() {
+    let mut engine = engine();
+    let count = |engine: &Engine| engine.extract_document_content().strokes.len();
+    draw_stroke(&mut engine, &[(100.0, 300.0), (400.0, 300.0)]);
+    draw_stroke(&mut engine, &[(100.0, 600.0), (400.0, 600.0)]);
+    assert_eq!(count(&engine), 2);
+
+    let _ = engine.change_pen_style(PenStyle::Eraser);
+    draw_stroke(&mut engine, &[(250.0, 200.0), (250.0, 400.0)]);
+    assert_eq!(
+        count(&engine),
+        1,
+        "the crossed stroke is gone, the other stays"
+    );
+
+    let _ = engine.undo(Instant::now());
+    assert_eq!(count(&engine), 2);
 }

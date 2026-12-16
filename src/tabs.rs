@@ -588,6 +588,19 @@ mod tests {
         });
     }
 
+    /// Moving a tab is remembered for next time.
+    #[test]
+    fn a_moved_tab_keeps_its_place_next_time() {
+        gtk4::test_synced(|| {
+            let (_dir, a, b) = two_notes();
+            let w = Win::start(vec![a.clone(), b.clone()]);
+            let note_b = find(&w.state, &b).unwrap();
+            w.state.tab_view.reorder_page(note_b.page.get().unwrap(), 0);
+            let settings = crate::settings::Settings::load();
+            assert_eq!(settings.open_tabs, [b.clone(), a.clone()]);
+        });
+    }
+
     #[test]
     fn the_tabs_come_back_after_a_restart() {
         gtk4::test_synced(|| {

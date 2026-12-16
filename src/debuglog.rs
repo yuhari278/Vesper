@@ -263,4 +263,24 @@ mod tests {
             assert!(!read().contains("after 4714"));
         });
     }
+
+    /// A log past 5 MB is set aside as `vesper.old.log` and a new one is
+    /// started, so the log can't fill the disk.
+    #[test]
+    fn a_big_log_is_set_aside() {
+        // On the GTK test thread, like the other log test (same file).
+        gtk4::test_synced(|| {
+            let old = log_folder().join("vesper.old.log");
+            std::fs::create_dir_all(log_folder()).unwrap();
+            std::fs::write(log_file(), vec![b'x'; MAX_SIZE as usize + 1]).unwrap();
+            drop(open().unwrap());
+            assert_eq!(std::fs::metadata(&old).unwrap().len(), MAX_SIZE + 1);
+            assert_eq!(std::fs::metadata(log_file()).unwrap().len(), 0);
+            // A small log just goes on.
+            std::fs::write(log_file(), "small").unwrap();
+            drop(open().unwrap());
+            assert_eq!(std::fs::read_to_string(log_file()).unwrap(), "small");
+            let _ = std::fs::remove_file(old);
+        });
+    }
 }
