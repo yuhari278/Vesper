@@ -308,18 +308,45 @@ impl Engine {
 
     /// Undo the latest changes.
     pub fn undo(&mut self, now: Instant) -> WidgetFlags {
+        // Vesper: resize without `doc_resize_autoexpand`, which also
+        // updates the rendering (done once, at the end).
         self.store.undo(now)
-            | self.doc_resize_autoexpand()
+            | self.document.resize_autoexpand(&self.store, &self.camera)
             | self.current_pen_update_state()
             | self.update_rendering_current_viewport()
     }
 
     /// Redo the latest changes.
     pub fn redo(&mut self, now: Instant) -> WidgetFlags {
+        // Vesper: resize without `doc_resize_autoexpand`, which also
+        // updates the rendering (done once, at the end).
         self.store.redo(now)
-            | self.doc_resize_autoexpand()
+            | self.document.resize_autoexpand(&self.store, &self.camera)
             | self.current_pen_update_state()
             | self.update_rendering_current_viewport()
+    }
+
+    /// Vesper (for speed tests): how many strokes are being drawn in the
+    /// background right now, and how many need drawing (dirty) in the
+    /// current view.
+    pub fn rendering_pending(&self) -> (usize, usize) {
+        use crate::store::render_comp::RenderCompState;
+        let viewport = self.camera.viewport();
+        let busy = self
+            .store
+            .stroke_keys_unordered()
+            .into_iter()
+            .filter(|&k| {
+                self.store.render_comp_state(k) == Some(RenderCompState::BusyRenderingInTask)
+            })
+            .count();
+        let dirty = self
+            .store
+            .stroke_keys_as_rendered_intersecting_bounds(viewport)
+            .into_iter()
+            .filter(|&k| self.store.render_comp_state(k) == Some(RenderCompState::Dirty))
+            .count();
+        (busy, dirty)
     }
 
     pub fn can_undo(&self) -> bool {

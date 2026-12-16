@@ -25,6 +25,14 @@ impl KeyTree {
         self.0.remove(&object_to_remove)
     }
 
+    /// Vesper: removes the object for `key`, found directly by its `bounds`
+    /// when they are right (no search through every stroke).
+    pub(crate) fn remove_with_key_and_bounds(&mut self, key: StrokeKey, bounds: Aabb) {
+        if self.0.remove(&new_keytree_object(key, bounds)).is_none() {
+            self.remove_with_key(key);
+        }
+    }
+
     /// Update the Tree with new bounds for the given key.
     ///
     /// Has to be called when the geometry of the stroke has changed.
