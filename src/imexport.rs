@@ -145,8 +145,7 @@ async fn import_pdf(state: &State, canvas: &InkCanvas, bytes: Vec<u8>) -> anyhow
     let result = receiver.await;
     busy.dismiss();
     let pages = result?.context("the PDF is damaged or password-protected")?;
-    let flags = canvas.engine_mut().import_generated_content(pages, empty);
-    canvas.handle_widget_flags(flags);
+    canvas.edit(|engine| engine.import_generated_content(pages, empty));
     Ok(())
 }
 
@@ -182,10 +181,7 @@ async fn import_picture(
             .generate_bitmapimage_from_bytes(pos, bytes, false);
         Stroke::BitmapImage(receiver.await?.context("the picture is damaged")?)
     };
-    let flags = canvas
-        .engine_mut()
-        .import_generated_content(vec![(stroke, None)], false);
-    canvas.handle_widget_flags(flags);
+    canvas.edit(|engine| engine.import_generated_content(vec![(stroke, None)], false));
     Ok(())
 }
 
@@ -294,10 +290,7 @@ pub async fn paste(state: State) {
                     respect_borders: false,
                 })
             };
-            let flags = canvas
-                .engine_mut()
-                .insert_stroke_content(content, pos, resize);
-            canvas.handle_widget_flags(flags);
+            canvas.edit(|engine| engine.insert_stroke_content(content, pos, resize));
         } else if formats.contains_type(gdk::FileList::static_type()) {
             let value = clipboard
                 .read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT)
@@ -315,8 +308,7 @@ pub async fn paste(state: State) {
         } else if let Some(text) = clipboard.read_text_future().await.ok().flatten() {
             // Into the text box being edited, or as a new text box.
             let pos = doc_position(&canvas, None);
-            let flags = canvas.engine_mut().insert_text(text.into(), Some(pos));
-            canvas.handle_widget_flags(flags);
+            canvas.edit(|engine| engine.insert_text(text.into(), Some(pos)));
         } else {
             toast(&state, "Nothing to paste");
         }

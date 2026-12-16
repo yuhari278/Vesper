@@ -116,8 +116,7 @@ mod imp {
             // Re-render sharply when the window moves to a HiDPI screen.
             obj.connect_scale_factor_notify(|canvas| {
                 let scale = canvas.scale_factor() as f64;
-                let flags = canvas.engine_mut().set_scale_factor(scale);
-                canvas.handle_widget_flags(flags);
+                canvas.edit(|engine| engine.set_scale_factor(scale));
             });
         }
 
@@ -215,8 +214,7 @@ impl InkCanvas {
     pub fn with_config(config: &EngineConfigShared) -> Self {
         let canvas = Self::new();
         canvas.imp().config.replace(config.clone());
-        let flags = canvas.engine_mut().install_config(config);
-        canvas.handle_widget_flags(flags);
+        canvas.edit(|engine| engine.install_config(config));
         canvas
     }
 
@@ -256,6 +254,12 @@ impl InkCanvas {
     /// Register a callback for refreshing buttons/labels after engine changes.
     pub fn connect_ui_update<F: Fn(&InkCanvas, &WidgetFlags) + 'static>(&self, f: F) {
         self.imp().ui_update.borrow_mut().push(Box::new(f));
+    }
+
+    /// Change the note with `change` and update the canvas for it.
+    pub fn edit(&self, change: impl FnOnce(&mut Engine) -> WidgetFlags) {
+        let flags = change(&mut self.engine_mut());
+        self.handle_widget_flags(flags);
     }
 
     /// Every engine call returns `WidgetFlags` saying what must be updated.
@@ -355,13 +359,11 @@ impl InkCanvas {
     }
 
     pub fn undo(&self) {
-        let flags = self.engine_mut().undo(Instant::now());
-        self.handle_widget_flags(flags);
+        self.edit(|engine| engine.undo(Instant::now()));
     }
 
     pub fn redo(&self) {
-        let flags = self.engine_mut().redo(Instant::now());
-        self.handle_widget_flags(flags);
+        self.edit(|engine| engine.redo(Instant::now()));
     }
 
     /// Multiply the zoom by `factor`, keeping the point `focus` (in widget
@@ -387,8 +389,7 @@ impl InkCanvas {
     /// Move the view by `delta` pixels.
     pub fn pan_by(&self, delta: na::Vector2<f64>) {
         let offset = self.engine_ref().camera.offset();
-        let flags = self.engine_mut().camera_set_offset_expand(offset + delta);
-        self.handle_widget_flags(flags);
+        self.edit(|engine| engine.camera_set_offset_expand(offset + delta));
     }
 
     /// The engine runs slow work (e.g. rendering images, zoom timeouts) in the

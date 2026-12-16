@@ -147,8 +147,7 @@ pub fn with_scroll_bars(canvas: &InkCanvas) -> gtk4::Overlay {
                 canvas.stop_glide();
                 let mut offset = canvas.engine_ref().camera.offset();
                 offset[axis] = adjustment.value();
-                let flags = canvas.engine_mut().camera_set_offset_expand(offset);
-                canvas.handle_widget_flags(flags);
+                canvas.edit(|engine| engine.camera_set_offset_expand(offset));
             }
         ));
     }
