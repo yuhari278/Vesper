@@ -333,14 +333,14 @@ fn handle_pointer_event(
 
             let pen_event = match pen_state {
                 PenState::Up => {
-                    canvas.set_drawing_cursor(false);
+                    canvas.update_pointer(is_stylus, false);
                     PenEvent::Up {
                         element,
                         modifier_keys: modifier_keys.clone(),
                     }
                 }
                 PenState::Proximity => {
-                    canvas.set_drawing_cursor(false);
+                    canvas.update_pointer(is_stylus, false);
                     PenEvent::Proximity {
                         element,
                         modifier_keys: modifier_keys.clone(),
@@ -350,7 +350,7 @@ fn handle_pointer_event(
                     if !canvas.has_focus() {
                         canvas.grab_focus();
                     }
-                    canvas.set_drawing_cursor(true);
+                    canvas.update_pointer(is_stylus, true);
                     PenEvent::Down {
                         element,
                         modifier_keys: modifier_keys.clone(),

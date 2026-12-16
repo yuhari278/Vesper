@@ -125,6 +125,7 @@ pub fn add(state: &State) -> NoteRef {
         let settings = state.settings.borrow();
         crate::theme::apply_dark_pages(&canvas, settings.dark_pages);
         canvas.set_touch_draws(settings.touch_draws);
+        canvas.set_pen_pointer(settings.pen_pointer);
     }
     let replay = crate::replay::Replay::new(&canvas);
     let note = Rc::new(Note {

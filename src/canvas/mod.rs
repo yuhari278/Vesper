@@ -12,8 +12,9 @@
 //! handle you pass around.
 
 mod input;
+mod pointer;
 
-use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
+use gtk4::{glib, graphene, prelude::*, subclass::prelude::*};
 use p2d::bounding_volume::{Aabb, BoundingVolume};
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::path::{Path, PathBuf};
@@ -57,8 +58,10 @@ mod imp {
         pub(super) replaying: Cell<bool>,
         /// Show the note with dark pages (`theme::dark_pages_filter`).
         pub(super) dark_pages: Cell<bool>,
-        /// The crosshair cursor is shown (set only when it changes).
-        pub(super) drawing_cursor: Cell<bool>,
+        /// The pointer shown now (made again only when it changes).
+        pub(super) pointer_look: RefCell<Option<pointer::Look>>,
+        /// What the pen shows over the page (Preferences).
+        pub(super) pen_pointer: Cell<crate::settings::PenPointer>,
         /// Keyboard input, and the input method used while typing in a text
         /// box (accents, compose key, other scripts). Set up in `input.rs`.
         pub(super) keys: RefCell<Option<(gtk4::EventControllerKey, gtk4::IMMulticontext)>>,
@@ -413,13 +416,22 @@ impl InkCanvas {
         });
     }
 
-    /// Show a crosshair while drawing, the normal arrow otherwise.
-    /// Called for every pen event, so it only acts when the state changes.
-    pub(crate) fn set_drawing_cursor(&self, drawing: bool) {
-        if self.imp().drawing_cursor.replace(drawing) == drawing {
+    /// Show the right pointer for an event from the pen (`stylus`) or the
+    /// mouse, touching the page (`down`) or not (see `pointer.rs`). Called
+    /// for every pen event, so it only acts when the pointer changes.
+    pub(crate) fn update_pointer(&self, stylus: bool, down: bool) {
+        let look = pointer::look(self, stylus, down);
+        if self.imp().pointer_look.borrow().as_ref() == Some(&look) {
             return;
         }
-        let name = if drawing { "crosshair" } else { "default" };
-        self.set_cursor(gdk::Cursor::from_name(name, None).as_ref());
+        self.set_cursor(pointer::cursor(&look).as_ref());
+        self.imp().pointer_look.replace(Some(look));
+    }
+
+    /// What the pen shows over the page (Preferences → Look).
+    pub fn set_pen_pointer(&self, pointer: crate::settings::PenPointer) {
+        self.imp().pen_pointer.set(pointer);
+        // Shown from the pen's next movement on.
+        self.imp().pointer_look.replace(None);
     }
 }

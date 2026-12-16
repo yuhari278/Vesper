@@ -1,7 +1,7 @@
 //! The Preferences window (menu → Preferences, Ctrl+,): look, touch screen,
 //! autosave and keyboard shortcuts. Every change applies and is saved at once.
 
-use crate::settings::{DarkPages, Theme};
+use crate::settings::{DarkPages, PenPointer, Theme};
 use crate::shortcuts::{self, Shortcut};
 use crate::window::State;
 use adw::prelude::*;
@@ -97,6 +97,37 @@ fn general_page(state: &State) -> adw::PreferencesPage {
         }
     ));
     look.add(&dark_pages);
+
+    const POINTERS: [(PenPointer, &str); 5] = [
+        (PenPointer::Dot, "Small dot"),
+        (PenPointer::Crosshair, "Crosshair"),
+        (PenPointer::PenDot, "Pen dot"),
+        (PenPointer::Hidden, "Hidden"),
+        (PenPointer::Arrow, "Arrow"),
+    ];
+    let pointer = adw::ComboRow::builder()
+        .title("Pen pointer")
+        .subtitle("What the pen shows over the page while writing. Pen dot: the pen’s colour and size. The mouse keeps its arrow")
+        .model(&gtk4::StringList::new(&POINTERS.map(|t| t.1)))
+        .selected(
+            POINTERS
+                .iter()
+                .position(|t| t.0 == settings.pen_pointer)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    pointer.connect_selected_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            let setting = POINTERS[row.selected() as usize % POINTERS.len()].0;
+            for note in state.notes() {
+                note.canvas.set_pen_pointer(setting);
+            }
+            change(&state, |s| s.pen_pointer = setting);
+        }
+    ));
+    look.add(&pointer);
     page.add(&look);
 
     // Text from Rnote
