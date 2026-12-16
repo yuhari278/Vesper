@@ -28,6 +28,16 @@ use vesper_engine::engine::{EngineConfigShared, EngineSnapshot};
 use vesper_engine::ext::GrapheneRectExt;
 use vesper_engine::{Camera, Engine, WidgetFlags, image};
 
+/// Whether the strokes must be rendered for `view`: it is not inside the
+/// view they were last rendered for (`rendered`), give or take a margin.
+pub(crate) fn view_needs_render(rendered: Option<Aabb>, view: Aabb) -> bool {
+    rendered.is_none_or(|rendered| {
+        !rendered
+            .extend_by(rendered.extents() * image::VIEWPORT_EXTENTS_MARGIN_FACTOR * 0.8)
+            .contains(&view)
+    })
+}
+
 /// Callback the window registers to refresh its buttons after engine changes.
 type UiUpdateFn = Box<dyn Fn(&InkCanvas, &WidgetFlags)>;
 
@@ -43,8 +53,6 @@ mod imp {
         pub(super) ui_update: RefCell<Vec<UiUpdateFn>>,
         /// Last pointer position over the canvas (used as the zoom center).
         pub(super) pointer_pos: Cell<Option<na::Vector2<f64>>>,
-        /// Part of the document already rendered; see `size_allocate`.
-        pub(super) old_viewport: Cell<Option<Aabb>>,
         /// We center the document once, on the first layout.
         pub(super) initialized: Cell<bool>,
         /// True while a frame callback for an engine animation is running.
@@ -143,15 +151,11 @@ mod imp {
             let _ = engine.update_background_rendering_current_viewport();
 
             // Re-render strokes only when the view moved outside the area
-            // we already rendered (plus a margin). Same idea as Rnote.
-            let needs_render = match self.old_viewport.get() {
-                Some(old) => !old
-                    .extend_by(old.extents() * image::VIEWPORT_EXTENTS_MARGIN_FACTOR * 0.8)
-                    .contains(&new_viewport),
-                None => true,
-            };
-            if needs_render {
-                self.old_viewport.set(Some(new_viewport));
+            // last rendered (plus a margin). Same idea as Rnote, but the
+            // engine remembers that area: it also renders by itself (undo,
+            // edits), and a view remembered here missed those, leaving
+            // strokes undrawn or out of date when scrolled into view.
+            if view_needs_render(engine.content_rendered_viewport(), new_viewport) {
                 let _ = engine.update_content_rendering_current_viewport();
             }
             drop(engine);
@@ -276,7 +280,7 @@ impl InkCanvas {
         if flags.zoomed {
             // After a zoom, everything visible must be re-rendered at the new
             // resolution, so forget the previously rendered area.
-            self.imp().old_viewport.set(None);
+            self.engine_mut().forget_content_rendered_viewport();
             self.queue_allocate();
         }
         for f in self.imp().ui_update.borrow().iter() {
@@ -317,7 +321,7 @@ impl InkCanvas {
         flags |= self
             .engine_mut()
             .set_scale_factor(self.scale_factor() as f64);
-        self.imp().old_viewport.set(None);
+        self.engine_mut().forget_content_rendered_viewport();
         self.set_file(file);
         self.handle_widget_flags(flags);
         self.set_modified(false);
@@ -335,7 +339,7 @@ impl InkCanvas {
                 | engine.return_to_origin(Some(self.width() as f64))
         };
         flags.refresh_ui = true;
-        self.imp().old_viewport.set(None);
+        self.engine_mut().forget_content_rendered_viewport();
         self.set_file(None);
         self.handle_widget_flags(flags);
         self.set_modified(false);

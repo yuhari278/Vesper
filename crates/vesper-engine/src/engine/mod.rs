@@ -203,6 +203,11 @@ pub struct Engine {
     /// through being written; see [`crate::replay`].
     #[serde(skip)]
     pub replay: Option<crate::replay::ReplayView>,
+    /// Vesper: the view the strokes were last rendered for, by anyone (the
+    /// canvas, undo, an edit...). The canvas renders again only when the
+    /// view leaves it; see [`Engine::content_rendered_viewport`].
+    #[serde(skip)]
+    content_rendered_viewport: Option<p2d::bounding_volume::Aabb>,
 }
 
 impl Default for Engine {
@@ -226,6 +231,7 @@ impl Default for Engine {
             #[cfg(feature = "ui")]
             origin_indicator_rendernode: None,
             replay: None,
+            content_rendered_viewport: None,
         }
     }
 }

@@ -237,3 +237,38 @@ fn scrolling_back_keeps_the_drawings() {
         assert_eq!(run.settle(Instant::now(), Duration::ZERO).redrawn, 0);
     });
 }
+
+/// A stroke that changed while just off screen (here: brought back by
+/// redo) is drawn when scrolled into view, even when the view stays near
+/// where the canvas last asked for rendering. Before, the canvas only knew
+/// its own renders and skipped it; the stroke stayed an empty placeholder.
+#[test]
+fn a_stroke_changed_off_screen_is_drawn_when_scrolled_into_view() {
+    gtk4::test_synced(|| {
+        let mut run = Run::new(engine());
+        // What the canvas does on each layout pass (see `size_allocate`).
+        let canvas_moves_to = |e: &mut Engine, y: f64| {
+            let x = e.camera.offset().x;
+            let _ = e.camera_set_offset_expand(na::vector![x, y]);
+            if crate::canvas::view_needs_render(e.content_rendered_viewport(), e.camera.viewport())
+            {
+                let _ = e.update_content_rendering_current_viewport();
+            }
+        };
+        canvas_moves_to(&mut run.engine, 1800.0);
+        // A stroke just below the view, in its rendered margin.
+        draw_stroke(&mut run.engine, &[(100.0, 2930.0), (400.0, 2990.0)]);
+        run.settle(Instant::now(), Duration::ZERO);
+        // Up a little: no new rendering needed.
+        canvas_moves_to(&mut run.engine, 1620.0);
+        // Undo and redo: the stroke comes back, to be drawn again; the
+        // engine renders for this view, which doesn't reach it.
+        let _ = run.engine.undo(Instant::now());
+        let _ = run.engine.redo(Instant::now());
+        run.settle(Instant::now(), Duration::ZERO);
+        // Down until the stroke shows: it must be drawn (or on its way).
+        canvas_moves_to(&mut run.engine, 2080.0);
+        let (_, waiting_in_view) = run.engine.rendering_pending();
+        assert_eq!(waiting_in_view, 0, "a stroke in view was left undrawn");
+    });
+}
