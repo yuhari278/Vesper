@@ -104,34 +104,98 @@ const HIGHLIGHTER_COLORS: [(f64, f64, f64); 5] = [
     (1.0, 0.55, 0.80),
     (1.0, 0.70, 0.25),
 ];
-const PEN_WIDTHS: [f64; 4] = [1.0, 2.0, 4.0, 8.0];
-const HIGHLIGHTER_WIDTHS: [f64; 4] = [8.0, 14.0, 22.0, 32.0];
-const ERASER_WIDTHS: [f64; 4] = [6.0, 12.0, 24.0, 48.0];
+/// Width choices of a tool, in px at 100 % zoom: four quick presets (the
+/// second is used when nothing is remembered yet) and the range of the
+/// slider and number box.
+struct Widths {
+    presets: [f64; 4],
+    min: f64,
+    max: f64,
+}
+const PEN_WIDTHS: Widths = Widths {
+    presets: [1.0, 2.0, 4.0, 8.0],
+    min: 0.5,
+    max: 50.0,
+};
+const HIGHLIGHTER_WIDTHS: Widths = Widths {
+    presets: [8.0, 14.0, 22.0, 32.0],
+    min: 2.0,
+    max: 100.0,
+};
+const ERASER_WIDTHS: Widths = Widths {
+    presets: [6.0, 12.0, 24.0, 48.0],
+    min: 2.0,
+    max: 200.0,
+};
 /// Text size of new text boxes (px at 100 % zoom; 16 is like 12 pt).
 const TEXT_SIZE: f64 = 16.0;
-/// How pen pressure changes the width: (id, label, engine curve).
-static PRESSURE_CURVES: [(&str, &str, PressureCurve); 6] = [
-    ("normal", "Normal", PressureCurve::Linear),
-    ("light", "Light touch", PressureCurve::Sqrt),
-    ("lighter", "Very light touch", PressureCurve::Cbrt),
-    ("firm", "Firm", PressureCurve::Pow2),
-    ("firmer", "Very firm", PressureCurve::Pow3),
-    ("off", "Off: always the same width", PressureCurve::Const),
-];
-/// How pen lines are smoothed: (id, label, engine path builder).
-static SMOOTHING: [(&str, &str, PenPathBuilderType); 3] = [
+/// One entry of a drop-down list: id (remembered in the settings file, so
+/// never change it), name, one-line explanation, engine value.
+type Choice<T> = (&'static str, &'static str, &'static str, T);
+/// How pen pressure changes the width (Rnote's pressure curves).
+static PRESSURE_CURVES: [Choice<PressureCurve>; 6] = [
     (
-        "steady",
-        "Steady (best for most)",
-        PenPathBuilderType::Modeled,
+        "off",
+        "Constant",
+        "Always the same width, pressure is ignored",
+        PressureCurve::Const,
     ),
-    ("smooth", "Smooth curves", PenPathBuilderType::Curved),
+    (
+        "normal",
+        "Linear",
+        "Width follows pressure evenly",
+        PressureCurve::Linear,
+    ),
+    (
+        "light",
+        "Square root",
+        "Thick lines with a light touch",
+        PressureCurve::Sqrt,
+    ),
+    (
+        "lighter",
+        "Cubic root",
+        "Thick lines with a very light touch",
+        PressureCurve::Cbrt,
+    ),
+    (
+        "firm",
+        "Quadratic",
+        "Press firmly for thick lines",
+        PressureCurve::Pow2,
+    ),
+    (
+        "firmer",
+        "Cubic",
+        "Press very firmly for thick lines",
+        PressureCurve::Pow3,
+    ),
+];
+/// Pressure curve when nothing is remembered yet.
+const PRESSURE_DEFAULT: &str = "normal";
+/// How the pen turns its movement into a line (Rnote's pen path builders).
+static STROKE_MODELS: [Choice<PenPathBuilderType>; 3] = [
     (
         "exact",
-        "None: exactly as drawn",
+        "Simple",
+        "Exactly as drawn, no smoothing",
         PenPathBuilderType::Simple,
     ),
+    (
+        "smooth",
+        "Curved",
+        "Smooth curves through the points",
+        PenPathBuilderType::Curved,
+    ),
+    (
+        "steady",
+        "Modeled",
+        "Steadies shaky lines, best for most",
+        PenPathBuilderType::Modeled,
+    ),
 ];
+/// Stroke model when nothing is remembered yet.
+const STROKE_MODEL_DEFAULT: &str = "steady";
 /// Pencil grain (dots density) when nothing is remembered yet.
 const PENCIL_GRAIN: f64 = 5.0;
 /// Shapes offered: (id, icon, tooltip, engine shape).
@@ -416,6 +480,7 @@ fn change_brush(canvas: &InkCanvas, highlighter: bool, color: Option<Color>, wid
         }
         if let Some(width) = width {
             brush.marker_options.stroke_width = width;
+            brush.marker_options.update_piet_stroke_style();
         }
     } else {
         if let Some(color) = color {
@@ -424,15 +489,16 @@ fn change_brush(canvas: &InkCanvas, highlighter: bool, color: Option<Color>, wid
         }
         if let Some(width) = width {
             brush.solid_options.stroke_width = width;
+            brush.solid_options.update_piet_stroke_style();
             brush.textured_options.stroke_width = width;
         }
     }
 }
 
-/// Colors + custom color + widths for the pen or the highlighter, and the
-/// pen's settings button.
+/// Colors + custom color + width for the pen or the highlighter; for the
+/// pen also its stroke model, pressure curve and settings button.
 fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gtk4::Box {
-    let (colors, widths, name): (&[_], &[_], _) = if highlighter {
+    let (colors, widths, name): (&[_], _, _) = if highlighter {
         (&HIGHLIGHTER_COLORS, &HIGHLIGHTER_WIDTHS, "highlighter")
     } else {
         (&PEN_COLORS, &PEN_WIDTHS, "pen")
@@ -449,7 +515,7 @@ fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gt
         ),
     ));
     row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
-    row.append(&width_presets(
+    row.append(&width_control(
         widths,
         Some((choices, &format!("{name}.width"))),
         glib::clone!(
@@ -463,13 +529,67 @@ fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gt
             "Snaps to PDF text · hold Alt to draw freely, Shift for a straight line",
         ));
     } else {
+        row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+        row.append(&stroke_model(canvas, choices));
+        row.append(&pressure_curve(canvas, choices));
         row.append(&pen_settings(canvas, choices));
         row.append(&hint("Hold Shift for a straight line"));
     }
     row
 }
 
-/// The pen's settings button: pen type, pressure, smoothing, pencil grain.
+/// "Modeled ▾": how the pen turns its movement into a line. The
+/// highlighter uses it too (the engine has one setting for both).
+fn stroke_model(canvas: &InkCanvas, choices: &Choices) -> gtk4::DropDown {
+    let models = remembered_dropdown(
+        &STROKE_MODELS,
+        (choices, "pen.smoothing"),
+        STROKE_MODEL_DEFAULT,
+        glib::clone!(
+            #[weak]
+            canvas,
+            move |builder| {
+                canvas
+                    .engine_config()
+                    .write()
+                    .pens_config
+                    .brush_config
+                    .builder_type = builder;
+            }
+        ),
+    );
+    models.set_tooltip_text(Some(
+        "Stroke model: how lines are built from the pen's movement \
+         (also for the highlighter)",
+    ));
+    models
+}
+
+/// "Linear ▾": how pen pressure changes the width.
+fn pressure_curve(canvas: &InkCanvas, choices: &Choices) -> gtk4::DropDown {
+    let curves = remembered_dropdown(
+        &PRESSURE_CURVES,
+        (choices, "pen.pressure"),
+        PRESSURE_DEFAULT,
+        glib::clone!(
+            #[weak]
+            canvas,
+            move |curve| {
+                let config = canvas.engine_config();
+                let mut config = config.write();
+                let brush = &mut config.pens_config.brush_config;
+                brush.solid_options.pressure_curve = curve;
+                brush.textured_options.pressure_curve = curve;
+            }
+        ),
+    );
+    curves.set_tooltip_text(Some(
+        "Pressure curve: how pen pressure changes the line width",
+    ));
+    curves
+}
+
+/// The pen's settings button: pen type and pencil grain.
 fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
     // Pencil grain: how densely the pencil lays down its dots.
     let grain_label = settings_label("Pencil grain");
@@ -537,46 +657,6 @@ fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
         ),
     );
 
-    let pressure = remembered_dropdown(
-        &PRESSURE_CURVES,
-        (choices, "pen.pressure"),
-        glib::clone!(
-            #[weak]
-            canvas,
-            move |curve| {
-                let config = canvas.engine_config();
-                let mut config = config.write();
-                let brush = &mut config.pens_config.brush_config;
-                brush.solid_options.pressure_curve = curve;
-                brush.textured_options.pressure_curve = curve;
-            }
-        ),
-    );
-    pressure.set_tooltip_text(Some(
-        "How pen pressure changes the line width. Light touch: lines get \
-         thick with little pressure.",
-    ));
-
-    let smoothing = remembered_dropdown(
-        &SMOOTHING,
-        (choices, "pen.smoothing"),
-        glib::clone!(
-            #[weak]
-            canvas,
-            move |builder| {
-                canvas
-                    .engine_config()
-                    .write()
-                    .pens_config
-                    .brush_config
-                    .builder_type = builder;
-            }
-        ),
-    );
-    smoothing.set_tooltip_text(Some(
-        "How lines are smoothed while you write (also for the highlighter)",
-    ));
-
     let grid = gtk4::Grid::builder()
         .row_spacing(10)
         .column_spacing(12)
@@ -585,10 +665,8 @@ fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
         .margin_start(6)
         .margin_end(6)
         .build();
-    let rows: [(gtk4::Label, gtk4::Widget); 4] = [
+    let rows: [(gtk4::Label, gtk4::Widget); 2] = [
         (settings_label("Pen type"), kind.upcast()),
-        (settings_label("Pressure"), pressure.upcast()),
-        (settings_label("Smoothing"), smoothing.upcast()),
         (grain_label, grain.upcast()),
     ];
     for (i, (label, widget)) in rows.into_iter().enumerate() {
@@ -598,7 +676,7 @@ fn pen_settings(canvas: &InkCanvas, choices: &Choices) -> gtk4::MenuButton {
     }
     gtk4::MenuButton::builder()
         .icon_name("settings-symbolic")
-        .tooltip_text("Pen settings: type, pressure, smoothing")
+        .tooltip_text("Pen type: ballpoint or pencil")
         .popover(&gtk4::Popover::builder().child(&grid).build())
         .build()
 }
@@ -636,7 +714,7 @@ fn eraser_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
         ),
     ));
     row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
-    row.append(&width_presets(
+    row.append(&width_control(
         &ERASER_WIDTHS,
         Some((choices, "eraser.width")),
         glib::clone!(
@@ -831,7 +909,7 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
     });
     row.append(&fill);
     row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
-    row.append(&width_presets(
+    row.append(&width_control(
         &PEN_WIDTHS,
         Some((choices, "shapes.width")),
         glib::clone!(
@@ -842,6 +920,7 @@ fn shape_options(canvas: &InkCanvas, choices: &Choices) -> gtk4::Box {
                 let mut config = config.write();
                 let shaper = &mut config.pens_config.shaper_config;
                 shaper.smooth_options.stroke_width = width;
+                shaper.smooth_options.update_piet_stroke_style();
                 shaper.rough_options.stroke_width = width;
             }
         ),
@@ -1036,24 +1115,64 @@ fn settings_label(text: &str) -> gtk4::Label {
     gtk4::Label::builder().label(text).xalign(0.0).build()
 }
 
-/// A drop-down list: `items` are (id, label, value). Starts with the
-/// remembered item (or the first) and calls `on_change` for it right away.
+/// A drop-down list of `items`. The button shows the chosen name; the open
+/// list also explains each choice. Starts with the remembered item (or
+/// `default`) and calls `on_change` for it right away.
 fn remembered_dropdown<T: Copy + 'static>(
-    items: &'static [(&'static str, &'static str, T)],
+    items: &'static [Choice<T>],
     (choices, key): (&Choices, &str),
+    default: &str,
     on_change: impl Fn(T) + 'static,
 ) -> gtk4::DropDown {
-    let labels: Vec<&str> = items.iter().map(|item| item.1).collect();
-    let dropdown = gtk4::DropDown::from_strings(&labels);
+    let names: Vec<&str> = items.iter().map(|item| item.1).collect();
+    let dropdown = gtk4::DropDown::from_strings(&names);
+
+    // In the open list: the name, and under it a grey explanation.
+    let list = gtk4::SignalListItemFactory::new();
+    list.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let lines = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        lines.append(&gtk4::Label::builder().xalign(0.0).build());
+        lines.append(
+            &gtk4::Label::builder()
+                .xalign(0.0)
+                .css_classes(["dim-label", "caption"])
+                .build(),
+        );
+        item.set_child(Some(&lines));
+    });
+    list.connect_bind(move |_, item| {
+        let Some(item) = item.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let (Some(&(_, name, about, _)), Some(lines)) = (
+            items.get(item.position() as usize),
+            item.child().and_downcast::<gtk4::Box>(),
+        ) else {
+            return;
+        };
+        let name_label = lines.first_child().and_downcast::<gtk4::Label>();
+        let about_label = lines.last_child().and_downcast::<gtk4::Label>();
+        if let (Some(name_label), Some(about_label)) = (name_label, about_label) {
+            name_label.set_label(name);
+            about_label.set_label(about);
+        }
+    });
+    dropdown.set_list_factory(Some(&list));
+
+    let position = |id: &str| items.iter().position(|item| item.0 == id);
     let start = choices
         .get(key)
-        .and_then(|id| items.iter().position(|item| item.0 == id))
+        .and_then(|id| position(&id))
+        .or_else(|| position(default))
         .unwrap_or(0);
     dropdown.set_selected(start as u32);
-    on_change(items[start].2);
+    on_change(items[start].3);
     let (choices, key) = (choices.clone(), key.to_string());
     dropdown.connect_selected_notify(move |dropdown| {
-        if let Some(&(id, _, value)) = items.get(dropdown.selected() as usize) {
+        if let Some(&(id, _, _, value)) = items.get(dropdown.selected() as usize) {
             on_change(value);
             choices.set(&key, id);
         }
@@ -1195,48 +1314,120 @@ fn color_palette(
     row
 }
 
-/// Buttons for preset widths, drawn as dots of growing size. The remembered
-/// width (or the second) starts selected and is applied right away.
-fn width_presets(
-    widths: &[f64],
-    memory: Memory,
-    on_pick: impl Fn(f64) + Clone + 'static,
-) -> gtk4::Box {
+/// A tool's width: preset dots of growing size, a slider and a number box,
+/// all kept in step. The slider moves on a log scale, so thin widths are as
+/// easy to set as thick ones. The remembered width (or the second preset)
+/// is applied right away.
+fn width_control(widths: &Widths, memory: Memory, on_pick: impl Fn(f64) + 'static) -> gtk4::Box {
+    let (min, max) = (widths.min, widths.max);
     let start = memory
         .and_then(|(choices, key)| choices.get(key))
         .and_then(|w| w.parse::<f64>().ok())
-        .and_then(|stored| widths.iter().position(|&w| (w - stored).abs() < 1e-6))
-        .unwrap_or(1);
+        .filter(|w| w.is_finite())
+        .map_or(widths.presets[1], |w| w.clamp(min, max));
     let memory = own(memory);
     let ready = Rc::new(Cell::new(false));
+    let ready_now = ready.clone();
+
+    let number = gtk4::SpinButton::with_range(min, max, 0.5);
+    number.set_digits(1);
+    number.set_numeric(true);
+    number.set_width_chars(4);
+    number.set_tooltip_text(Some("Width in px at 100 % zoom: type any size"));
+    number.set_value(start);
+    // The slider does the stepping: hide the box's own − and + buttons so
+    // the tool bar stays narrow (arrow keys and the mouse wheel still step).
+    let mut part = number.first_child();
+    while let Some(widget) = part {
+        part = widget.next_sibling();
+        if widget.is::<gtk4::Button>() {
+            widget.set_visible(false);
+        }
+    }
+
+    let slider = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, min.ln(), max.ln(), 0.01);
+    slider.set_draw_value(false);
+    slider.set_width_request(90);
+    slider.set_tooltip_text(Some("Width"));
+    slider.set_value(start.ln());
 
     let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
-    let mut buttons: Vec<gtk4::ToggleButton> = Vec::new();
-    let max = widths.iter().copied().fold(0.0, f64::max);
-    for &w in widths {
-        // Dot size between 4 and 18 px, relative to the largest width.
-        let size = 4.0 + 14.0 * (w / max).sqrt();
+    let mut presets: Vec<(f64, gtk4::ToggleButton)> = Vec::new();
+    for &w in &widths.presets {
+        // Dot size between 4 and 18 px, relative to the largest preset.
+        let size = 4.0 + 14.0 * (w / widths.presets[3]).sqrt();
         let button = gtk4::ToggleButton::builder()
             .child(&dot(Color::new(0.25, 0.25, 0.25, 1.0), size))
-            .css_classes(["flat"])
+            .css_classes(["flat", "circular"])
             .tooltip_text(format!("Width {w}"))
             .build();
-        button.set_group(buttons.first());
-        let (on_pick, memory, ready) = (on_pick.clone(), memory.clone(), ready.clone());
-        button.connect_toggled(move |b| {
-            if b.is_active() {
-                on_pick(w);
-                if let (true, Some((choices, key))) = (ready.get(), &memory) {
-                    choices.set(key, &w.to_string());
+        button.set_group(presets.first().map(|(_, b)| b));
+        button.connect_toggled(glib::clone!(
+            #[weak]
+            number,
+            move |b| {
+                if b.is_active() {
+                    number.set_value(w);
                 }
             }
-        });
+        ));
         row.append(&button);
-        buttons.push(button);
+        presets.push((w, button));
     }
-    buttons[start].set_active(true); // calls on_pick
-    ready.set(true);
+
+    // Every change ends here: tell the engine, light up the matching
+    // preset (none for other widths) and remember it.
+    let apply = move |w: f64| {
+        on_pick(w);
+        for (preset, button) in &presets {
+            button.set_active(same_width(w, *preset));
+        }
+        if let (true, Some((choices, key))) = (ready.get(), &memory) {
+            choices.set(key, &w.to_string());
+        }
+    };
+    apply(start);
+
+    // The number box leads; the slider follows it. `syncing`: the slider
+    // is being moved to match the number (or the other way round), so
+    // don't move the other one back.
+    let syncing = Rc::new(Cell::new(false));
+    number.connect_value_changed(glib::clone!(
+        #[weak]
+        slider,
+        #[strong]
+        syncing,
+        move |number| {
+            let w = number.value();
+            apply(w);
+            if !syncing.replace(true) {
+                slider.set_value(w.ln());
+                syncing.set(false);
+            }
+        }
+    ));
+    slider.connect_value_changed(glib::clone!(
+        #[weak]
+        number,
+        move |slider| {
+            if syncing.replace(true) {
+                return;
+            }
+            // 0.1 px steps are fine enough for any pen.
+            number.set_value((slider.value().exp() * 10.0).round() / 10.0);
+            syncing.set(false);
+        }
+    ));
+    ready_now.set(true);
+
+    row.append(&slider);
+    row.append(&number);
     row
+}
+
+/// Equal widths, as far as the tool bar can tell.
+fn same_width(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
 }
 
 /// A filled circle of `size` px, drawn with cairo.
@@ -1305,8 +1496,58 @@ mod tests {
 
             let width = Rc::new(RefCell::new(0.0));
             let w = width.clone();
-            width_presets(&PEN_WIDTHS, None, move |x| *w.borrow_mut() = x);
-            assert_eq!(*width.borrow(), PEN_WIDTHS[1]);
+            width_control(&PEN_WIDTHS, None, move |x| *w.borrow_mut() = x);
+            assert_eq!(*width.borrow(), PEN_WIDTHS.presets[1]);
+        });
+    }
+
+    /// Any width can be slid or typed, not only the presets, and the
+    /// presets, slider and number box always show the same width.
+    #[test]
+    fn widths_can_be_any_size() {
+        gtk4::test_synced(|| {
+            let stored = [("w".to_string(), "3.5".to_string())].into();
+            let choices = Choices::new(stored, |_| {});
+            let picked = Rc::new(Cell::new(0.0));
+            let p = picked.clone();
+            let row = width_control(&PEN_WIDTHS, Some((&choices, "w")), move |w| p.set(w));
+
+            let (mut presets, mut slider, mut number) = (Vec::new(), None, None);
+            let mut child = row.first_child();
+            while let Some(widget) = child {
+                child = widget.next_sibling();
+                if let Some(b) = widget.downcast_ref::<gtk4::ToggleButton>() {
+                    presets.push(b.clone());
+                } else if let Some(s) = widget.downcast_ref::<gtk4::Scale>() {
+                    slider = Some(s.clone());
+                } else if let Some(n) = widget.downcast_ref::<gtk4::SpinButton>() {
+                    number = Some(n.clone());
+                }
+            }
+            let (slider, number) = (slider.unwrap(), number.unwrap());
+            let shows = |w: f64| {
+                assert_eq!(picked.get(), w);
+                assert_eq!(number.value(), w);
+                assert!((slider.value() - w.ln()).abs() < 1e-9, "slider at {w}");
+                let lit: Vec<_> = presets.iter().map(|b| b.is_active()).collect();
+                let expected: Vec<_> = PEN_WIDTHS.presets.iter().map(|&p| p == w).collect();
+                assert_eq!(lit, expected, "presets at {w}");
+            };
+
+            // The remembered width is not a preset: none is lit.
+            shows(3.5);
+            presets[3].set_active(true);
+            shows(8.0);
+            assert_eq!(choices.get("w").as_deref(), Some("8"));
+            // The slider gives round 0.1 px steps.
+            slider.set_value(20.0_f64.ln());
+            shows(20.0);
+            assert_eq!(choices.get("w").as_deref(), Some("20"));
+            number.set_value(2.0);
+            shows(2.0);
+            // Out of range: the nearest allowed width.
+            number.set_value(1000.0);
+            shows(PEN_WIDTHS.max);
         });
     }
 
@@ -1341,7 +1582,7 @@ mod tests {
             assert!(matches!(shaper.style, ShaperStyle::Smooth));
             assert_eq!(shaper.smooth_options.stroke_color, Some(rgb(PEN_COLORS[0])));
             assert_eq!(shaper.smooth_options.fill_color, None);
-            assert_eq!(shaper.smooth_options.stroke_width, PEN_WIDTHS[1]);
+            assert_eq!(shaper.smooth_options.stroke_width, PEN_WIDTHS.presets[1]);
             let brush = &config.pens_config.brush_config;
             assert!(matches!(brush.style, BrushStyle::Solid));
             assert!(matches!(brush.builder_type, PenPathBuilderType::Modeled));
