@@ -122,6 +122,10 @@ pub enum EngineTask {
         images: GeneratedContentImages,
         /// The image scale-factor the render task was using while generating the images.
         image_scale: f64,
+        /// Vesper: the stroke the images were made from. Any change to a
+        /// stroke makes a new `Arc`, so this tells whether the images still
+        /// show the current stroke.
+        stroke: std::sync::Arc<crate::strokes::Stroke>,
     },
     /// Appends the images to the rendering of the given stroke.
     ///
@@ -398,6 +402,7 @@ impl Engine {
                 key,
                 images,
                 image_scale,
+                stroke,
             } => {
                 if let Some(state) = self.store.render_comp_state(key) {
                     match state {
@@ -406,18 +411,25 @@ impl Engine {
                             // so we just discard the render task result
                         }
                         RenderCompState::BusyRenderingInTask => {
-                            if (self.camera.image_scale()
-                                - render_comp::RENDER_IMAGE_SCALE_TOLERANCE
-                                ..self.camera.image_scale()
-                                    + render_comp::RENDER_IMAGE_SCALE_TOLERANCE)
-                                .contains(&image_scale)
+                            // Vesper: the stroke may have changed while this task ran (undo,
+                            // a move); then its images are out of date even though another
+                            // task for the new stroke made it "busy" again. Before, these
+                            // were taken, and that newer task's images thrown away.
+                            let same_stroke = self.store.is_stroke(key, &stroke);
+                            if same_stroke
+                                && (self.camera.image_scale()
+                                    - render_comp::RENDER_IMAGE_SCALE_TOLERANCE
+                                    ..self.camera.image_scale()
+                                        + render_comp::RENDER_IMAGE_SCALE_TOLERANCE)
+                                    .contains(&image_scale)
                             {
                                 // Only when the image scale is roughly the same as when the render task was started,
                                 // the new images are considered valid and can replace the old.
                                 self.store.replace_rendering_with_images(key, images);
                             } else {
-                                // Vesper: the images are discarded, so the stroke must be
-                                // rendered again (it stayed "busy" and was skipped before).
+                                // Vesper: the images are discarded (other scale, or an older
+                                // stroke), so the stroke must be rendered again (it stayed
+                                // "busy" and was skipped before).
                                 self.store.set_rendering_dirty_for_strokes(&[key]);
                             }
                             // Vesper: requests to render this stroke for a newer view (e.g.
@@ -923,5 +935,73 @@ impl Engine {
         flags.redraw = true;
         flags.refresh_ui = true;
         flags
+    }
+}
+
+#[cfg(test)]
+mod render_race_tests {
+    use super::*;
+    use crate::store::render_comp::RenderCompState;
+    use crate::strokes::{ShapeStroke, Stroke};
+    use std::sync::Arc;
+    use vesper_compose::Style;
+    use vesper_compose::shapes::{Rectangle, Shape, Shapeable};
+
+    /// A stroke is drawn in the background while undo changes it: the
+    /// first drawing (of the stroke before undo) arrives last-but-one and
+    /// must not be shown; the stroke ends up drawn where it is now.
+    #[test]
+    fn images_of_a_stroke_that_changed_meanwhile_are_not_shown() {
+        let now = Instant::now();
+        let mut engine = Engine::default();
+        let mut tasks = engine.take_engine_tasks_rx().unwrap();
+        let _ = engine.camera_set_size(na::vector![800.0, 600.0]);
+        let rect = Rectangle::from_corners(na::vector![100.0, 100.0], na::vector![200.0, 200.0]);
+        let key = engine.store.insert_stroke(
+            Stroke::ShapeStroke(ShapeStroke::new(Shape::Rectangle(rect), Style::default())),
+            None,
+        );
+        let _ = engine.record(now);
+        engine
+            .store
+            .translate_strokes(&[key], na::vector![0.0, 200.0]);
+        engine.store.update_geometry_for_stroke(key);
+        let _ = engine.record(now);
+        let moved = engine.store.stroke_arc(key).unwrap();
+
+        // Drawing the moved stroke starts …
+        engine.store.set_rendering_dirty(key);
+        let _ = engine.update_content_rendering_current_viewport();
+        // … and undo puts it back while that runs (a second drawing starts).
+        let _ = engine.undo(now);
+
+        // The moved stroke's drawing arrives first.
+        let mut results = vec![
+            futures::executor::block_on(tasks.recv()).unwrap(),
+            futures::executor::block_on(tasks.recv()).unwrap(),
+        ];
+        results.sort_by_key(|task| {
+            !matches!(task, EngineTask::UpdateStrokeWithImages { stroke, .. }
+                if Arc::ptr_eq(stroke, &moved))
+        });
+        for task in results {
+            let _ = engine.handle_engine_task(task);
+        }
+        // Any drawing started again in the meantime.
+        while engine.store.render_comp_state(key) == Some(RenderCompState::BusyRenderingInTask) {
+            let task = futures::executor::block_on(tasks.recv()).unwrap();
+            let _ = engine.handle_engine_task(task);
+        }
+
+        let top = engine
+            .store
+            .rendered_images(key)
+            .iter()
+            .map(|image| image.rect.bounds().mins.y)
+            .fold(f64::MAX, f64::min);
+        assert!(
+            top < 150.0,
+            "drawn at the moved place (top {top}), not where it is"
+        );
     }
 }

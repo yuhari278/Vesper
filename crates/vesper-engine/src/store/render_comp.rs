@@ -79,6 +79,28 @@ impl StrokeStore {
         self.render_components.get(key).is_some()
     }
 
+    /// The stroke stored now for `key` (tests).
+    #[cfg(test)]
+    pub(crate) fn stroke_arc(&self, key: StrokeKey) -> Option<std::sync::Arc<Stroke>> {
+        self.stroke_components.get(key).cloned()
+    }
+
+    /// The images a stroke is drawn with now (tests).
+    #[cfg(test)]
+    pub(crate) fn rendered_images(&self, key: StrokeKey) -> &[Image] {
+        self.render_components
+            .get(key)
+            .map_or(&[], |c| c.images.as_slice())
+    }
+
+    /// Vesper: whether `stroke` is the stroke stored now for `key` (the very
+    /// same `Arc`: any change makes a new one).
+    pub(crate) fn is_stroke(&self, key: StrokeKey, stroke: &std::sync::Arc<Stroke>) -> bool {
+        self.stroke_components
+            .get(key)
+            .is_some_and(|current| std::sync::Arc::ptr_eq(current, stroke))
+    }
+
     pub(crate) fn render_comp_state(&self, key: StrokeKey) -> Option<RenderCompState> {
         self.render_components
             .get(key)
@@ -210,6 +232,7 @@ impl StrokeStore {
                             key,
                             images,
                             image_scale,
+                            stroke,
                         });
                     }
                     Err(e) => {
@@ -338,6 +361,7 @@ impl StrokeStore {
                             key,
                             images,
                             image_scale,
+                            stroke,
                         });
                     }
                     Err(e) => {
