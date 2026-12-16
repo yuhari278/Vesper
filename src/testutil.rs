@@ -148,3 +148,47 @@ pub fn rnote_bytes(strokes: usize) -> Vec<u8> {
         .unwrap()
         .unwrap()
 }
+
+/// What `engine` shows in a window of `size`, drawn offscreen (on the
+/// GPU, like the app): the picture and its RGBA pixels. Run inside
+/// `gtk4::test_synced`. Works without a screen being on.
+pub fn render(engine: &mut Engine, size: (f64, f64)) -> (gtk4::gdk::Texture, Vec<u8>) {
+    use gtk4::{gdk, glib, gsk, prelude::*};
+    let mut tasks = engine.take_engine_tasks_rx().unwrap();
+    let _ = engine.camera.set_size(na::vector![size.0, size.1]);
+    // Strokes are drawn from pictures made in the background: wait for all.
+    let _ = engine.clear_rendering();
+    let _ = engine.update_rendering_current_viewport();
+    while let Ok(Some(task)) = block_on(glib::future_with_timeout(
+        Duration::from_millis(500),
+        tasks.recv(),
+    )) {
+        let _ = engine.handle_engine_task(task);
+    }
+    let snapshot = gtk4::Snapshot::new();
+    let bounds = p2d::bounding_volume::Aabb::new(na::point![0.0, 0.0], na::point![size.0, size.1]);
+    engine.draw_to_gtk_snapshot(&snapshot, bounds).unwrap();
+    let node = snapshot.to_node().unwrap();
+    let renderer = gsk::GLRenderer::new();
+    renderer
+        .realize_for_display(&gdk::Display::default().unwrap())
+        .unwrap();
+    let viewport = gtk4::graphene::Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+    let texture = renderer.render_texture(node, Some(&viewport));
+    renderer.unrealize();
+    let mut downloader = gdk::TextureDownloader::new(&texture);
+    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, _stride) = downloader.download_bytes();
+    (texture, bytes.to_vec())
+}
+
+/// Pixels that are not white-ish paper: to make sure a render shows
+/// something.
+pub fn inked(pixels: &[u8]) -> usize {
+    pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] < 200 || p[1] < 200 || p[2] < 200)
+        .count()
+}

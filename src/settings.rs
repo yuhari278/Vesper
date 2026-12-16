@@ -21,6 +21,12 @@ pub struct Settings {
     pub tools: BTreeMap<String, String>,
     /// Light or dark look.
     pub theme: Theme,
+    /// Accent colour (a CSS colour like "#3584e4"); none = the system's.
+    pub accent: Option<String>,
+    /// The theme file in use, by name ("" = none); see `theme.rs`.
+    pub theme_file: String,
+    /// Show pages dark on screen.
+    pub dark_pages: DarkPages,
     /// A finger on a touch screen draws (`false`: it scrolls and zooms).
     pub touch_draws: bool,
     /// Save notes that have a file automatically …
@@ -43,6 +49,9 @@ impl Default for Settings {
             new_document: DocumentConfig::default(),
             tools: BTreeMap::new(),
             theme: Theme::System,
+            accent: None,
+            theme_file: String::new(),
+            dark_pages: DarkPages::Off,
             touch_draws: false,
             autosave: true,
             autosave_secs: 30,
@@ -61,6 +70,17 @@ pub enum Theme {
     System,
     Light,
     Dark,
+}
+
+/// Show notes with dark pages (on screen only).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DarkPages {
+    #[default]
+    Off,
+    On,
+    /// When the app looks dark.
+    WithDarkStyle,
 }
 
 impl Settings {

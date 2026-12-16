@@ -1,0 +1,39 @@
+/* Nord: cool, calm blue-grey (https://www.nordtheme.com colours). */
+:root {
+  --window-bg-color: #eceff4;
+  --window-fg-color: #2e3440;
+  --view-bg-color: #f5f7fa;
+  --view-fg-color: #2e3440;
+  --headerbar-bg-color: #e5e9f0;
+  --headerbar-fg-color: #2e3440;
+  --sidebar-bg-color: #e5e9f0;
+  --sidebar-fg-color: #2e3440;
+  --card-bg-color: #f8f9fb;
+  --card-fg-color: #2e3440;
+  --popover-bg-color: #f5f7fa;
+  --popover-fg-color: #2e3440;
+  --dialog-bg-color: #eceff4;
+  --dialog-fg-color: #2e3440;
+  --accent-bg-color: #5e81ac;
+  --accent-fg-color: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --window-bg-color: #2e3440;
+    --window-fg-color: #eceff4;
+    --view-bg-color: #2b303b;
+    --view-fg-color: #eceff4;
+    --headerbar-bg-color: #3b4252;
+    --headerbar-fg-color: #eceff4;
+    --sidebar-bg-color: #353c4a;
+    --sidebar-fg-color: #e5e9f0;
+    --card-bg-color: #3b4252;
+    --card-fg-color: #eceff4;
+    --popover-bg-color: #3b4252;
+    --popover-fg-color: #eceff4;
+    --dialog-bg-color: #3b4252;
+    --dialog-fg-color: #eceff4;
+    --accent-bg-color: #88c0d0;
+    --accent-fg-color: #2e3440;
+  }
+}

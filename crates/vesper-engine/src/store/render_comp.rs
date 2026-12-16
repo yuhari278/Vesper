@@ -519,15 +519,16 @@ impl StrokeStore {
             .map_or(StrokeLayer::UserLayer(0), |c| c.layer)
     }
 
-    /// Draw the strokes in `viewport`. Vesper: only the strokes whose layer
-    /// `include` accepts (so highlights can be drawn separately).
+    /// Draw the strokes in `viewport`. Vesper: only the strokes that
+    /// `include` accepts, given their layer and drawing order `t` (so
+    /// highlights can be drawn separately, and for ink replay).
     #[cfg(feature = "ui")]
     pub(crate) fn draw_strokes_to_gtk_snapshot(
         &self,
         snapshot: &gtk4::Snapshot,
         doc_bounds: Aabb,
         viewport: Aabb,
-        include: impl Fn(&StrokeLayer) -> bool,
+        include: impl Fn(&StrokeLayer, u32) -> bool,
     ) {
         use crate::ext::{GdkRGBAExt, GrapheneRectExt};
         use gtk4::{gdk, graphene, prelude::*};
@@ -536,7 +537,8 @@ impl StrokeStore {
         snapshot.push_clip(&graphene::Rect::from_p2d_aabb(doc_bounds));
 
         for key in self.stroke_keys_as_rendered_intersecting_bounds(viewport) {
-            if !include(&self.layer_of(key)) {
+            let t = self.chrono_components.get(key).map_or(0, |c| c.t());
+            if !include(&self.layer_of(key), t) {
                 continue;
             }
             if let Some(stroke) = self.stroke_components.get(key)

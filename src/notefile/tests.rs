@@ -525,51 +525,15 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// The note as it appears in a window of `size` (at its saved view),
 /// drawn offscreen: RGBA pixels.
 fn render(snapshot: EngineSnapshot, size: (f64, f64)) -> (gtk4::gdk::Texture, Vec<u8>) {
-    use gtk4::{gdk, gsk, prelude::*};
-    use std::time::Duration;
     let mut engine = vesper_engine::Engine::default();
     let _ = engine.install_config(&vesper_engine::engine::EngineConfigShared::default());
-    let mut tasks = engine.take_engine_tasks_rx().unwrap();
     // Load, then get the window's size, like the canvas does: drawings
     // started for the file's view must still end up complete.
     let _ = engine.load_snapshot(snapshot);
-    let _ = engine.camera.set_size(na::vector![size.0, size.1]);
-    // Strokes are drawn from pictures made in the background: wait for all.
-    let _ = engine.clear_rendering();
-    let _ = engine.update_rendering_current_viewport();
-    while let Ok(Some(task)) = crate::testutil::block_on(glib::future_with_timeout(
-        Duration::from_millis(500),
-        tasks.recv(),
-    )) {
-        let _ = engine.handle_engine_task(task);
-    }
-    let snapshot = gtk4::Snapshot::new();
-    let bounds = p2d::bounding_volume::Aabb::new(na::point![0.0, 0.0], na::point![size.0, size.1]);
-    engine.draw_to_gtk_snapshot(&snapshot, bounds).unwrap();
-    let node = snapshot.to_node().unwrap();
-    let renderer = gsk::GLRenderer::new();
-    renderer
-        .realize_for_display(&gdk::Display::default().unwrap())
-        .unwrap();
-    let viewport = gtk4::graphene::Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
-    let texture = renderer.render_texture(node, Some(&viewport));
-    renderer.unrealize();
-    let mut downloader = gdk::TextureDownloader::new(&texture);
-    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
-    let (bytes, _stride) = downloader.download_bytes();
-    (texture, bytes.to_vec())
+    crate::testutil::render(&mut engine, size)
 }
 
-/// Pixels that are not white-ish paper: to make sure a render shows
-/// something.
-fn inked(pixels: &[u8]) -> usize {
-    pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|p| p[0] < 200 || p[1] < 200 || p[2] < 200)
-        .count()
-}
+use crate::testutil::inked;
 
 #[test]
 fn a_saved_and_opened_note_looks_exactly_the_same() {

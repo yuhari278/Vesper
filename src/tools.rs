@@ -459,9 +459,12 @@ fn brush_options(canvas: &InkCanvas, choices: &Choices, highlighter: bool) -> gt
         ),
     ));
     if highlighter {
-        row.append(&hint("Snaps to PDF text · hold Alt to draw freely"));
+        row.append(&hint(
+            "Snaps to PDF text · hold Alt to draw freely, Shift for a straight line",
+        ));
     } else {
         row.append(&pen_settings(canvas, choices));
+        row.append(&hint("Hold Shift for a straight line"));
     }
     row
 }

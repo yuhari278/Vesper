@@ -199,6 +199,10 @@ pub struct Engine {
     #[cfg(feature = "ui")]
     #[serde(skip)]
     origin_indicator_rendernode: Option<gtk4::gsk::RenderNode>,
+    /// Vesper: ink replay. While set, the screen shows the note part-way
+    /// through being written; see [`crate::replay`].
+    #[serde(skip)]
+    pub replay: Option<crate::replay::ReplayView>,
 }
 
 impl Default for Engine {
@@ -221,6 +225,7 @@ impl Default for Engine {
             origin_indicator_image: None,
             #[cfg(feature = "ui")]
             origin_indicator_rendernode: None,
+            replay: None,
         }
     }
 }

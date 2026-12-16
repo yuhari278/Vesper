@@ -156,6 +156,46 @@ impl Engine {
         widget_flags
     }
 
+    /// Vesper: during ink replay, draw the stroke being written right now
+    /// (its part so far), if its layer is one `layer_matches` accepts.
+    #[cfg(feature = "ui")]
+    fn draw_replay_partial_to_gtk_snapshot(
+        &self,
+        snapshot: &gtk4::Snapshot,
+        layer_matches: impl Fn(&crate::store::chrono_comp::StrokeLayer) -> bool,
+    ) -> anyhow::Result<()> {
+        use crate::Drawable;
+        use crate::ext::GrapheneRectExt;
+        use gtk4::{graphene, prelude::*};
+        use p2d::bounding_volume::BoundingVolume;
+        use vesper_compose::ext::{AabbExt, Affine2Ext};
+        use vesper_compose::shapes::Shapeable;
+
+        let Some((stroke, layer)) = self.replay.as_ref().and_then(|r| r.partial.as_ref()) else {
+            return Ok(());
+        };
+        let viewport = self.camera.viewport();
+        let bounds = stroke.bounds();
+        if !layer_matches(layer) || !bounds.intersects(&viewport) {
+            return Ok(());
+        }
+        // Same as drawing the pen's line while writing (`DrawableOnDoc`).
+        let mut bounds_on_surface = bounds
+            .clamp(None, Some(viewport))
+            .scale(self.camera.total_zoom())
+            .translate(-self.camera.offset())
+            .ceil();
+        bounds_on_surface.ensure_positive();
+        bounds_on_surface.assert_valid()?;
+        snapshot.save();
+        let cairo_cx = snapshot.append_cairo(&graphene::Rect::from_p2d_aabb(bounds_on_surface));
+        let mut piet_cx = piet_cairo::CairoRenderContext::new(&cairo_cx);
+        piet_cx.transform(self.camera.transform().to_kurbo());
+        stroke.draw(&mut piet_cx, self.camera.image_scale())?;
+        snapshot.restore();
+        Ok(())
+    }
+
     /// Draws the entire engine (doc, pens, strokes, selection, ..) to a GTK snapshot.
     #[cfg(feature = "ui")]
     pub fn draw_to_gtk_snapshot(
@@ -180,9 +220,14 @@ impl Engine {
         // Pen ink is drawn on top afterwards.
         let highlighting = self.highlighter_pen_active();
         let use_blend = highlighting || self.store.has_highlighters_in(viewport);
-        let below_highlights = |l: &StrokeLayer| *l < StrokeLayer::Highlighter;
-        let is_highlight = |l: &StrokeLayer| *l == StrokeLayer::Highlighter;
-        let above_highlights = |l: &StrokeLayer| *l > StrokeLayer::Highlighter;
+        // Vesper: during ink replay, only what has been written so far.
+        let replay = self.replay.as_ref();
+        let shown = |l: &StrokeLayer, t: u32| replay.is_none_or(|r| r.shows(t, *l));
+        let below_highlights =
+            |l: &StrokeLayer, t: u32| *l < StrokeLayer::Highlighter && shown(l, t);
+        let is_highlight = |l: &StrokeLayer, t: u32| *l == StrokeLayer::Highlighter && shown(l, t);
+        let above_highlights =
+            |l: &StrokeLayer, t: u32| *l > StrokeLayer::Highlighter && shown(l, t);
 
         snapshot.save();
         snapshot.transform(Some(&camera_transform));
@@ -208,9 +253,12 @@ impl Engine {
             );
         } else {
             self.store
-                .draw_strokes_to_gtk_snapshot(snapshot, doc_bounds, viewport, |_| true);
+                .draw_strokes_to_gtk_snapshot(snapshot, doc_bounds, viewport, shown);
         }
         snapshot.restore();
+        if !use_blend {
+            self.draw_replay_partial_to_gtk_snapshot(snapshot, |_| true)?;
+        }
 
         if use_blend {
             snapshot.pop();
@@ -220,6 +268,7 @@ impl Engine {
             self.store
                 .draw_strokes_to_gtk_snapshot(snapshot, doc_bounds, viewport, is_highlight);
             snapshot.restore();
+            self.draw_replay_partial_to_gtk_snapshot(snapshot, |l| *l == StrokeLayer::Highlighter)?;
             if highlighting {
                 self.penholder
                     .draw_on_doc_to_gtk_snapshot(snapshot, &engine_view!(self))?;
@@ -235,6 +284,7 @@ impl Engine {
                 above_highlights,
             );
             snapshot.restore();
+            self.draw_replay_partial_to_gtk_snapshot(snapshot, |l| *l > StrokeLayer::Highlighter)?;
         }
         /*
                let cairo_cx = snapshot.append_cairo(&graphene::Rect::from_p2d_aabb(surface_bounds));

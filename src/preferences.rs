@@ -1,7 +1,7 @@
 //! The Preferences window (menu → Preferences, Ctrl+,): look, touch screen,
 //! autosave and keyboard shortcuts. Every change applies and is saved at once.
 
-use crate::settings::Theme;
+use crate::settings::{DarkPages, Theme};
 use crate::shortcuts::{self, Shortcut};
 use crate::window::State;
 use adw::prelude::*;
@@ -19,15 +19,6 @@ pub fn show(state: &State) {
         dialog.set_visible_page_name(&page);
     }
     dialog.present(Some(&state.window));
-}
-
-/// Apply the light/dark choice to the whole app.
-pub fn apply_theme(theme: Theme) {
-    adw::StyleManager::default().set_color_scheme(match theme {
-        Theme::System => adw::ColorScheme::Default,
-        Theme::Light => adw::ColorScheme::ForceLight,
-        Theme::Dark => adw::ColorScheme::ForceDark,
-    });
 }
 
 /// Change the settings with `f`, then save them.
@@ -65,11 +56,43 @@ fn general_page(state: &State) -> adw::PreferencesPage {
         state,
         move |row| {
             let theme = THEMES[row.selected() as usize % THEMES.len()].0;
-            apply_theme(theme);
+            crate::theme::apply_style(theme);
             change(&state, |s| s.theme = theme);
+            // "Dark pages when the app is dark" may change with it.
+            let pages = state.settings.borrow().dark_pages;
+            crate::theme::apply_dark_pages(&state.canvas, pages);
         }
     ));
     look.add(&style);
+    look.add(&accent_row(state, settings.accent.as_deref()));
+    look.add(&theme_file_row(state, &settings.theme_file));
+
+    const DARK_PAGES: [(DarkPages, &str); 3] = [
+        (DarkPages::Off, "Off"),
+        (DarkPages::On, "On"),
+        (DarkPages::WithDarkStyle, "When the app is dark"),
+    ];
+    let dark_pages = adw::ComboRow::builder()
+        .title("Dark pages")
+        .subtitle("Shows notes dark on screen. Saved notes and exports keep their colours")
+        .model(&gtk4::StringList::new(&DARK_PAGES.map(|t| t.1)))
+        .selected(
+            DARK_PAGES
+                .iter()
+                .position(|t| t.0 == settings.dark_pages)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    dark_pages.connect_selected_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            let setting = DARK_PAGES[row.selected() as usize % DARK_PAGES.len()].0;
+            crate::theme::apply_dark_pages(&state.canvas, setting);
+            change(&state, |s| s.dark_pages = setting);
+        }
+    ));
+    look.add(&dark_pages);
     page.add(&look);
 
     // Text from Rnote
@@ -385,6 +408,159 @@ fn usable(key: gdk::Key, mods: gdk::ModifierType) -> bool {
     let function_key =
         (gdk::Key::F1.into_glib()..=gdk::Key::F12.into_glib()).contains(&key.into_glib());
     with_command_key || function_key
+}
+
+/// Accent colour: the system's, one of GNOME's, or any colour you pick.
+fn accent_row(state: &State, current: Option<&str>) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title("Accent colour")
+        .subtitle("Buttons, selections and switches")
+        .build();
+    let swatches = gtk4::Box::builder()
+        .spacing(8)
+        .valign(gtk4::Align::Center)
+        .build();
+    let swatch = |class: &str, tip: &str| {
+        gtk4::ToggleButton::builder()
+            .css_classes(["accent-swatch", class])
+            .tooltip_text(tip)
+            .valign(gtk4::Align::Center)
+            .build()
+    };
+    let system = swatch("system", "Like the system");
+    swatches.append(&system);
+    let mut buttons = vec![(system.clone(), None)];
+    for (name, color) in crate::theme::ACCENTS {
+        let button = swatch(&name.to_lowercase(), name);
+        button.set_group(Some(&system));
+        swatches.append(&button);
+        buttons.push((button, Some(color)));
+    }
+    // Any other colour.
+    let dialog = gtk4::ColorDialog::builder()
+        .title("Accent Colour")
+        .with_alpha(false)
+        .build();
+    let custom = gtk4::ColorDialogButton::builder()
+        .dialog(&dialog)
+        .tooltip_text("Another colour")
+        .valign(gtk4::Align::Center)
+        .build();
+    if let Some(rgba) = current.and_then(|c| gdk::RGBA::parse(c).ok()) {
+        custom.set_rgba(&rgba);
+    }
+    swatches.append(&custom);
+    row.add_suffix(&swatches);
+
+    // Show the current choice (before listening, so this changes nothing).
+    match buttons
+        .iter()
+        .find(|(_, color)| current.map(str::to_lowercase) == color.map(str::to_lowercase))
+    {
+        Some((button, _)) => button.set_active(true),
+        None => system.set_active(false), // a custom colour: no swatch
+    }
+
+    let choose = Rc::new(glib::clone!(
+        #[weak]
+        state,
+        move |accent: Option<String>| {
+            crate::theme::apply_accent(accent.as_deref());
+            change(&state, |s| s.accent = accent);
+        }
+    ));
+    for (button, color) in buttons {
+        let choose = choose.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                choose(color.map(str::to_string));
+            }
+        });
+    }
+    let all: Vec<gtk4::ToggleButton> = {
+        let mut v = Vec::new();
+        let mut child = swatches.first_child();
+        while let Some(widget) = child {
+            if let Ok(button) = widget.clone().downcast::<gtk4::ToggleButton>() {
+                v.push(button);
+            }
+            child = widget.next_sibling();
+        }
+        v
+    };
+    custom.connect_rgba_notify(move |custom| {
+        let rgba = custom.rgba();
+        let hex = format!(
+            "#{:02x}{:02x}{:02x}",
+            (rgba.red() * 255.0).round() as u8,
+            (rgba.green() * 255.0).round() as u8,
+            (rgba.blue() * 255.0).round() as u8
+        );
+        for button in &all {
+            button.set_active(false);
+        }
+        choose(Some(hex));
+    });
+    row
+}
+
+/// Theme file: none, one that comes with Vesper, or your own; and a button
+/// that opens your themes folder.
+fn theme_file_row(state: &State, current: &str) -> adw::ComboRow {
+    let themes = crate::theme::available();
+    let mut titles = vec!["None".to_string()];
+    titles.extend(themes.iter().map(|t| t.title.clone()));
+    let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let row = adw::ComboRow::builder()
+        .title("Theme file")
+        .subtitle("Colours for the whole app. Your own themes: the folder button")
+        .model(&gtk4::StringList::new(&titles))
+        .selected(
+            themes
+                .iter()
+                .position(|t| t.name == current)
+                .map_or(0, |i| i + 1) as u32,
+        )
+        .build();
+    let names: Vec<String> = themes.into_iter().map(|t| t.name).collect();
+    row.connect_selected_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            let name = match row.selected() as usize {
+                0 => String::new(),
+                i => names.get(i - 1).cloned().unwrap_or_default(),
+            };
+            crate::theme::apply_theme_file(&name);
+            change(&state, |s| s.theme_file = name);
+        }
+    ));
+
+    let folder = gtk4::Button::builder()
+        .icon_name("folder-open-symbolic")
+        .tooltip_text(
+            "Open your themes folder (with an example to start from). \
+             New themes show up here the next time you open Preferences",
+        )
+        .valign(gtk4::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    folder.connect_clicked(glib::clone!(
+        #[weak]
+        state,
+        move |_| match crate::theme::prepare_themes_folder() {
+            Ok(dir) => gtk4::FileLauncher::new(Some(&gtk4::gio::File::for_path(dir))).launch(
+                Some(&state.window),
+                gtk4::gio::Cancellable::NONE,
+                |_| {},
+            ),
+            Err(e) => state.toasts.add_toast(adw::Toast::new(&format!(
+                "Can't make the themes folder: {e}"
+            ))),
+        }
+    ));
+    row.add_suffix(&folder);
+    row
 }
 
 #[cfg(test)]

@@ -21,12 +21,14 @@ mod imexport;
 mod notefile;
 mod pagesettings;
 mod preferences;
+mod replay;
 mod settings;
 mod shapes_text;
 mod shortcuts;
 mod sidebar;
 #[cfg(test)]
 mod testutil;
+mod theme;
 mod tools;
 mod versions;
 mod window;

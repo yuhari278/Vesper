@@ -1,0 +1,39 @@
+/* Solarized (https://ethanschoonover.com/solarized colours). */
+:root {
+  --window-bg-color: #fdf6e3;
+  --window-fg-color: #073642;
+  --view-bg-color: #fdf6e3;
+  --view-fg-color: #073642;
+  --headerbar-bg-color: #eee8d5;
+  --headerbar-fg-color: #073642;
+  --sidebar-bg-color: #eee8d5;
+  --sidebar-fg-color: #073642;
+  --card-bg-color: #fffbf0;
+  --card-fg-color: #073642;
+  --popover-bg-color: #fffbf0;
+  --popover-fg-color: #073642;
+  --dialog-bg-color: #fdf6e3;
+  --dialog-fg-color: #073642;
+  --accent-bg-color: #268bd2;
+  --accent-fg-color: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --window-bg-color: #002b36;
+    --window-fg-color: #eee8d5;
+    --view-bg-color: #002731;
+    --view-fg-color: #eee8d5;
+    --headerbar-bg-color: #073642;
+    --headerbar-fg-color: #eee8d5;
+    --sidebar-bg-color: #04313c;
+    --sidebar-fg-color: #eee8d5;
+    --card-bg-color: #073642;
+    --card-fg-color: #eee8d5;
+    --popover-bg-color: #073642;
+    --popover-fg-color: #eee8d5;
+    --dialog-bg-color: #073642;
+    --dialog-fg-color: #eee8d5;
+    --accent-bg-color: #2aa198;
+    --accent-fg-color: #002b36;
+  }
+}

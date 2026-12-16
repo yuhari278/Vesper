@@ -31,6 +31,45 @@ mod tests {
             .collect()
     }
 
+    /// Holding Shift with the pen draws a straight line from the start to
+    /// the tip, whatever the pen did in between; near-level snaps level.
+    #[test]
+    fn shift_makes_the_pen_draw_straight_lines() {
+        use crate::testutil::draw_stroke_holding;
+        use vesper_compose::penevent::ModifierKey;
+        let config = EngineConfigShared::default();
+        let mut engine = engine_with(&config, PenStyle::Brush);
+        let wobbly = [
+            (100.0, 100.0),
+            (150.0, 160.0),
+            (220.0, 70.0),
+            (300.0, 104.0),
+        ];
+        draw_stroke_holding(&mut engine, &wobbly, &[ModifierKey::KeyboardShift]);
+        // And a freehand one without Shift, to compare.
+        draw_stroke(&mut engine, &wobbly);
+        let drawn = strokes(&engine);
+        assert_eq!(drawn.len(), 2);
+        let Stroke::BrushStroke(straight) = &drawn[0] else {
+            panic!("not a pen stroke")
+        };
+        assert_eq!(straight.path.segments.len(), 1, "one straight piece");
+        let start = straight.path.start.pos;
+        let end = straight.path.segments[0].end().pos;
+        assert_eq!(start, na::vector![100.0, 100.0]);
+        // 300,104 is 1.1° off level: snapped onto it, same length.
+        assert!((end.y - 100.0).abs() < 1e-9, "{end:?}");
+        assert!((end.x - (100.0 + (200f64.powi(2) + 16.0).sqrt())).abs() < 1e-9);
+        let Stroke::BrushStroke(freehand) = &drawn[1] else {
+            panic!("not a pen stroke")
+        };
+        assert!(freehand.path.segments.len() > 10);
+        // Each stroke is one undo step.
+        let _ = engine.undo(Instant::now());
+        let _ = engine.undo(Instant::now());
+        assert!(strokes(&engine).is_empty());
+    }
+
     #[test]
     fn rectangle_tool_draws_a_rectangle() {
         let config = EngineConfigShared::default();
