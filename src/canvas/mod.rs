@@ -161,6 +161,7 @@ mod imp {
 
         /// Called by GTK to draw the canvas.
         fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            let started = Instant::now();
             let obj = self.obj();
             let bounds = Aabb::new_positive(
                 na::point![0.0, 0.0],
@@ -179,6 +180,11 @@ mod imp {
                 snapshot.pop();
             }
             snapshot.pop();
+            // A frame should take well under 16 ms; note slow ones.
+            let took = started.elapsed();
+            if took.as_millis() >= 50 {
+                tracing::warn!("drawing the page took {} ms", took.as_millis());
+            }
         }
     }
 }

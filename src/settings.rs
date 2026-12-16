@@ -37,6 +37,8 @@ pub struct Settings {
     pub highlight_snap: HighlightSnap,
     /// How GTK draws the window (applies at the next start).
     pub renderer: Renderer,
+    /// Write problems and details to a log file (see `debuglog.rs`).
+    pub debug_log: bool,
     /// A finger on a touch screen draws (`false`: it scrolls and zooms).
     pub touch_draws: bool,
     /// How far the mouse wheel and touchpad scroll.
@@ -69,6 +71,7 @@ impl Default for Settings {
             pen_pointer: PenPointer::Dot,
             highlight_snap: HighlightSnap::Automatic,
             renderer: Renderer::Automatic,
+            debug_log: false,
             touch_draws: false,
             scroll_speed: ScrollSpeed::Normal,
             autosave: true,

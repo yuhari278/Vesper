@@ -15,6 +15,7 @@ extern crate nalgebra as na;
 extern crate parry2d_f64 as p2d;
 
 mod canvas;
+mod debuglog;
 mod document;
 mod fonts;
 mod highlighter;
@@ -63,13 +64,9 @@ fn main() -> gtk4::glib::ExitCode {
         unsafe { std::env::set_var("GSK_RENDERER", renderer) };
     }
 
-    // Print engine log messages to the terminal. Set RUST_LOG=debug for more.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,vesper=info".into()),
-        )
-        .init();
+    // Log messages go to the terminal (RUST_LOG=debug for more), and to a
+    // file with Preferences → Troubleshooting → Debug log (debuglog.rs).
+    debuglog::init(settings::Settings::load().debug_log);
 
     // Our text fonts (see fonts.rs). Before anything draws text.
     let fonts = data_dir().join("fonts");
@@ -135,6 +132,7 @@ fn main() -> gtk4::glib::ExitCode {
 fn show_window(app: &adw::Application, files: Vec<std::path::PathBuf>) {
     let window = window::build(app, files);
     window.present();
+    debuglog::describe_window(window.upcast_ref());
     #[cfg(debug_assertions)]
     debug_screenshot::schedule(app, &window);
 }
