@@ -113,10 +113,40 @@ pub fn home() -> std::path::PathBuf {
     .clone()
 }
 
-/// Run the app's main loop until `done()` (or 5 s pass). Returns `done()`.
+/// End a test's window like closing it does: saves still being written
+/// finish, it no longer remembers its tabs, then it goes.
+///
+/// Before, a save could still be writing when the test ended and its
+/// folder was deleted: the folder stayed (with the note), the shared
+/// settings still listed it as an open tab, and a later test's window
+/// opened it too. Tests then failed now and then, e.g.
+/// "the_tabs_come_back_after_a_restart".
+pub fn discard_window(window: &adw::ApplicationWindow, state: &crate::window::State) {
+    use gtk4::prelude::*;
+    run_until(|| state.notes().iter().all(|note| !note.busy.get()));
+    state.close_confirmed.set(true);
+    window.destroy();
+    let context = gtk4::glib::MainContext::default();
+    while context.iteration(false) {}
+}
+
+/// Run the app's main loop for `time`, e.g. to give something the chance
+/// to happen that must not.
+pub fn run_for(time: std::time::Duration) {
+    let context = gtk4::glib::MainContext::default();
+    let end = std::time::Instant::now() + time;
+    while std::time::Instant::now() < end {
+        while context.iteration(false) {}
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Run the app's main loop until `done()` (or 30 s pass). Returns `done()`.
+/// It returns as soon as `done()`; the long limit is for a busy computer
+/// (5 s was too short while other builds ran, and a save then "failed").
 pub fn run_until(done: impl Fn() -> bool) -> bool {
     let context = gtk4::glib::MainContext::default();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while std::time::Instant::now() < end {
         while context.iteration(false) {}
         if done() {

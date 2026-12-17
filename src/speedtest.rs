@@ -11,6 +11,7 @@ use crate::testutil::{block_on, draw_stroke, tiny_pdf};
 use std::time::{Duration, Instant};
 use vesper_engine::Engine;
 use vesper_engine::engine::{EngineConfigShared, EngineTask, EngineTaskReceiver};
+use vesper_engine::pens::PenStyle;
 
 /// The window the measurements use (like a laptop screen).
 const VIEW: (f64, f64) = (1300.0, 900.0);
@@ -163,7 +164,10 @@ fn speed() {
                 let mut engine = engine();
                 let _ = engine.load_snapshot(snapshot);
                 let name = path.file_stem().unwrap().to_string_lossy().to_string();
-                println!("{name}: opened in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+                println!(
+                    "{name}: opened in {:.0} ms",
+                    start.elapsed().as_secs_f64() * 1000.0
+                );
                 Run::new(engine).measure(&name);
             }
         }
@@ -199,7 +203,11 @@ fn undo_and_redo_draw_only_what_changed() {
         run.settle(Instant::now(), Duration::ZERO);
 
         let _ = run.engine.undo(Instant::now());
-        assert_eq!(run.engine.rendering_pending(), (0, 0), "nothing to draw after undo");
+        assert_eq!(
+            run.engine.rendering_pending(),
+            (0, 0),
+            "nothing to draw after undo"
+        );
         let _ = run.engine.redo(Instant::now());
         let (busy, dirty) = run.engine.rendering_pending();
         assert_eq!(busy + dirty, 1, "only the stroke that came back");
@@ -229,4 +237,61 @@ fn scrolling_back_keeps_the_drawings() {
         scroll(&mut run.engine, -VIEW.1);
         assert_eq!(run.settle(Instant::now(), Duration::ZERO).redrawn, 0);
     });
+}
+
+/// A stroke that changed while just off screen (here: brought back by
+/// redo) is drawn when scrolled into view, even when the view stays near
+/// where the canvas last asked for rendering. Before, the canvas only knew
+/// its own renders and skipped it; the stroke stayed an empty placeholder.
+#[test]
+fn a_stroke_changed_off_screen_is_drawn_when_scrolled_into_view() {
+    gtk4::test_synced(|| {
+        let mut run = Run::new(engine());
+        // What the canvas does on each layout pass (see `size_allocate`).
+        let canvas_moves_to = |e: &mut Engine, y: f64| {
+            let x = e.camera.offset().x;
+            let _ = e.camera_set_offset_expand(na::vector![x, y]);
+            if crate::canvas::view_needs_render(e.content_rendered_viewport(), e.camera.viewport())
+            {
+                let _ = e.update_content_rendering_current_viewport();
+            }
+        };
+        canvas_moves_to(&mut run.engine, 1800.0);
+        // A stroke just below the view, in its rendered margin.
+        draw_stroke(&mut run.engine, &[(100.0, 2930.0), (400.0, 2990.0)]);
+        run.settle(Instant::now(), Duration::ZERO);
+        // Up a little: no new rendering needed.
+        canvas_moves_to(&mut run.engine, 1620.0);
+        // Undo and redo: the stroke comes back, to be drawn again; the
+        // engine renders for this view, which doesn't reach it.
+        let _ = run.engine.undo(Instant::now());
+        let _ = run.engine.redo(Instant::now());
+        run.settle(Instant::now(), Duration::ZERO);
+        // Down until the stroke shows: it must be drawn (or on its way).
+        canvas_moves_to(&mut run.engine, 2080.0);
+        let (_, waiting_in_view) = run.engine.rendering_pending();
+        assert_eq!(waiting_in_view, 0, "a stroke in view was left undrawn");
+    });
+}
+
+/// The eraser takes away a stroke it rubs over (the whole stroke, the
+/// default), leaves others alone, and undo brings it back.
+#[test]
+fn the_eraser_removes_what_it_touches_and_undo_brings_it_back() {
+    let mut engine = engine();
+    let count = |engine: &Engine| engine.extract_document_content().strokes.len();
+    draw_stroke(&mut engine, &[(100.0, 300.0), (400.0, 300.0)]);
+    draw_stroke(&mut engine, &[(100.0, 600.0), (400.0, 600.0)]);
+    assert_eq!(count(&engine), 2);
+
+    let _ = engine.change_pen_style(PenStyle::Eraser);
+    draw_stroke(&mut engine, &[(250.0, 200.0), (250.0, 400.0)]);
+    assert_eq!(
+        count(&engine),
+        1,
+        "the crossed stroke is gone, the other stays"
+    );
+
+    let _ = engine.undo(Instant::now());
+    assert_eq!(count(&engine), 2);
 }

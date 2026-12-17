@@ -84,47 +84,75 @@ fonts that travel, and the PDF stored inside the note.
 
 ## 4. Speed-ups worth doing in Vesper (ranked)
 
-*Done in U8:* 1 (lasso). And from section 5: 1 (vertical space, laser) and 5 (underline / strike-through).
+*Done in U8:* the lasso's simpler inside test. *Done in U9:* undo/redo
+redraw only what changed (18 ms → 2.2 ms in a 2,270-item note), scrolling
+back keeps drawings, zoom sharpens after 200 ms instead of 400 ms. U9
+added a speed test (`src/speedtest.rs`): measure every speed-up below with
+it before and after.
 
-1. **Lasso: a simpler inside test.** Test whether each piece's corners are
-   inside the lasso (point in polygon) instead of `geo`'s full
-   shape-against-shape test. Removes the "invalid ring / no winding order"
-   warnings you saw, fixes edge cases with crossed lassos, and is much
-   faster for big selections. Small change, `store/stroke_comp.rs`.
-2. **Undo redraws only what changed.** After an undo, the engine marks
-   *every* stroke for redrawing. It can compare the two snapshots (shared
-   pointers make that cheap) and redraw only strokes that differ. Big
-   notes with PDFs then undo without the brief blank/placeholder flash.
-3. **Large PDFs.** Measure importing a 200–300 page PDF. Likely wins: read
-   the text lines in the same pass as the page drawing, import pages in
-   parallel, and show the first pages before the rest are done.
+What is left, cheapest first:
+
+1. **PDF pages a bit sharper than needed.** Draw PDF pages at about 1.5×
+   the current zoom, so zooming in a little stays sharp without a redraw.
+   Redrawing PDF pages is the slowest part of zooming (about 55 ms).
+   Costs more memory per page. Small change.
+2. **Middle of the screen first.** After a zoom, draw the strokes in the
+   middle of the view before the ones at the edges, so the part you look
+   at is sharp first. Small change.
+3. **Large PDFs.** A made-up 300-page text PDF imports in 130 ms, but it
+   is very simple. Measure a real heavy textbook (pictures, many fonts)
+   before changing anything. Possible wins: import pages in parallel, show
+   the first pages before the rest are done.
 4. **Pen prediction (experiment).** Draw a short predicted tip ahead of
    the pen from its speed and replace it with the real points. This is
    what makes iPad and Windows ink feel instant. Needs care: a wrong
    guess looks like a flick.
-5. **GPU drawing (long term).** GTK 4.14+ can draw paths on the GPU
-   (`GskPath`). Drawing strokes that way instead of CPU pictures is what
-   would fix lag on weak computers (Rnote's own maintainer names CPU
-   drawing as the cause). Large project.
-6. **Saving only what changed.** Pictures and PDF pages in the `.vspr`
+5. **Saving only what changed.** Pictures and PDF pages in the `.vspr`
    zip could be reused when unchanged. Saving is already 44–52 ms, so
    only worth it for very large notes.
+6. **GPU drawing: not now.** Checked in U9: GTK 4.24 does *not* draw
+   shapes on the graphics card. It draws them on the CPU (cairo) and only
+   caches the result; the graphics card just puts the pictures on
+   screen, as it already does for Vesper's strokes. The ways to do it,
+   if ever needed:
+
+   | Way | Effort | What it gains |
+   |---|---|---|
+   | GTK's shape drawing (`GskPath`) for pen strokes | A few days, as an experiment | Unclear: still CPU drawing; keep only if the speed test shows a gain |
+   | Own drawing on the graphics card (OpenGL / wgpu, strokes as triangles) | Weeks to months, plus upkeep | Instantly sharp zoom; but pressure strokes, highlighter blending, text and selection all need redoing, PDF export would still use cairo (screen and PDF may differ), riskier on Windows and NVIDIA |
+   | Vello (a GPU drawing library for Rust) | Several weeks | Same gains with less own code; still version 0.x, and handing its pictures to GTK without a slow copy is awkward |
+
+   Only worth it if zooming still bothers you after 1 and 2. Then start
+   with the `GskPath` experiment.
 
 ## 5. Features worth adding (ranked for PDF lecture notes)
 
 | # | Feature | Why | Size |
 |---|---|---|---|
-| 1 | **Vertical space tool + laser pointer** | The engine already has both; only tool bar buttons are missing | Small |
+| 1 | ✅ *Done in U8.* **Vertical space tool + laser pointer** | The engine already has both; only tool bar buttons are missing | Small |
 | 2 | **Search**: note names, typed text, and PDF text (already stored for the highlighter), with results highlighted | Top-5 reason people choose apps; Rnote's #224 | Medium |
 | 3 | **Page overview**: thumbnails to jump between pages, add/move/delete pages | Xournal++, GoodNotes, OneNote all have it | Medium |
 | 4 | **Hold to snap shapes**: hold the pen still at the end and a rough circle, rectangle or line becomes neat | OneNote, GoodNotes, Samsung; good for diagrams | Medium |
-| 5 | **Underline / strike-through PDF text** with the same snapping as the highlighter | Xournal++ has it; reuses M4b's text lines | Small |
+| 5 | ✅ *Done in U8.* **Underline / strike-through PDF text** with the same snapping as the highlighter | Xournal++ has it; reuses M4b's text lines | Small |
 | 6 | **Pen side buttons** choose eraser, select or any tool; hold a key for a tool temporarily | Rnote, Xournal++; Xournal++ request #2310 | Small–medium |
 | 7 | **Audio recording** synced with your writing (tap a stroke to hear it) | Second most cited reason; Notability's core | Large |
 | 8 | Ruler / set square | Xournal++; Rnote request | Medium |
 | 9 | Folders inside the notes folder, rename/delete in the sidebar | Organisation (M3 limit) | Small–medium |
 | 10 | Handwriting → text / handwriting search | OneNote, GoodNotes; needs an offline recognition model | Large |
 | 11 | Android version | Rnote's top request (#390), Saber has it | Very large |
+
+## 6. Suggested order from here
+
+1. **Try U9 with your pen**: undo flicker, and whether the page sharpens
+   at the right moment after zooming.
+2. **Search** (feature 2): the biggest missing feature for lecture notes.
+   The PDF text is already stored for the highlighter.
+3. **Page overview** (feature 3): thumbnails to jump, add, move and delete
+   pages.
+4. **Zoom polish** (speed-ups 1 and 2), if zooming still feels slow.
+5. **Hold to snap shapes** (feature 4) and **pen side buttons** (feature 6).
+6. Larger work later: audio recording, handwriting search, Android.
+   GPU drawing only if speed-ups 1 and 2 aren't enough.
 
 ## Sources
 - Rnote: github.com/flxzt/rnote (README, releases API, `crates/rnote-engine/src/store/render_comp.rs`, `store/mod.rs`, `rnote-ui/src/canvas/input.rs`), issues #1024, #1063, #1076, enhancement list.

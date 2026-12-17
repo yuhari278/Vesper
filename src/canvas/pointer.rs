@@ -224,13 +224,11 @@ mod tests {
             );
 
             // Other tools keep the normal pointers, also with the pen.
-            let flags = canvas.engine_mut().change_pen_style(PenStyle::Selector);
-            canvas.handle_widget_flags(flags);
+            canvas.edit(|engine| engine.change_pen_style(PenStyle::Selector));
             assert_eq!(look(&canvas, true, false), Look::Arrow);
             assert_eq!(look(&canvas, true, true), Look::Crosshair);
             // (The canvas still draws: this is only the pointer.)
-            let flags = canvas.engine_mut().change_pen_style(PenStyle::Brush);
-            canvas.handle_widget_flags(flags);
+            canvas.edit(|engine| engine.change_pen_style(PenStyle::Brush));
             draw_stroke(&mut canvas.engine_mut(), &[(10.0, 10.0), (50.0, 50.0)]);
         });
     }

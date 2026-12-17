@@ -12,6 +12,7 @@
 //!   from screen (widget) coordinates using the camera transform.
 
 use super::InkCanvas;
+use super::scrolling::WHEEL_STEP;
 use gtk4::subclass::prelude::ObjectSubclassIsExt;
 use gtk4::{Native, gdk, glib, graphene, prelude::*};
 use std::cell::Cell;
@@ -25,8 +26,6 @@ use vesper_engine::ext::{EventPropagationExt, GraphenePointExt};
 use vesper_engine::pens::PenMode;
 use vesper_engine::pens::penholder::BacklogPolicy;
 
-/// How many pixels one mouse-wheel "notch" scrolls.
-const WHEEL_SCROLL_STEP: f64 = 60.0;
 /// How much one wheel notch zooms with Ctrl held (10 %).
 const WHEEL_ZOOM_STEP: f64 = 0.1;
 
@@ -63,7 +62,10 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
     canvas.add_controller(motion);
 
     // 3) Scroll wheel / touchpad: pan, or zoom with Ctrl. Shift+wheel pans sideways.
-    let scroll = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::BOTH_AXES);
+    //    A touchpad flick keeps the page gliding (see `scrolling.rs`).
+    let scroll = gtk4::EventControllerScroll::new(
+        gtk4::EventControllerScrollFlags::BOTH_AXES | gtk4::EventControllerScrollFlags::KINETIC,
+    );
     scroll.connect_scroll(glib::clone!(
         #[weak]
         canvas,
@@ -72,6 +74,7 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
         move |controller, dx, dy| {
             let modifiers = controller.current_event_state();
             let is_wheel = controller.unit() == gdk::ScrollUnit::Wheel;
+            canvas.stop_glide();
 
             if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
                 let factor = if dy < 0.0 {
@@ -81,7 +84,7 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
                 };
                 canvas.zoom_by(factor, canvas.pointer_pos());
             } else {
-                let step = if is_wheel { WHEEL_SCROLL_STEP } else { 1.0 };
+                let step = canvas.scroll_speed() * if is_wheel { WHEEL_STEP } else { 1.0 };
                 let (dx, dy) = if modifiers.contains(gdk::ModifierType::SHIFT_MASK) && dx == 0.0 {
                     (dy, 0.0)
                 } else {
@@ -92,6 +95,18 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
             glib::Propagation::Stop
         }
     ));
+    scroll.connect_decelerate(glib::clone!(
+        #[weak]
+        canvas,
+        move |controller, vx, vy| {
+            let modifiers = controller.current_event_state();
+            if controller.unit() != gdk::ScrollUnit::Wheel
+                && !modifiers.contains(gdk::ModifierType::CONTROL_MASK)
+            {
+                canvas.glide(na::vector![vx, vy] * canvas.scroll_speed());
+            }
+        }
+    ));
     canvas.add_controller(scroll);
 
     // 4) Middle-mouse drag pans the view.
@@ -100,9 +115,14 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
         .build();
     let drag_last = Rc::new(Cell::new(na::Vector2::<f64>::zeros()));
     drag.connect_drag_begin(glib::clone!(
+        #[weak]
+        canvas,
         #[strong]
         drag_last,
-        move |_, _, _| drag_last.set(na::Vector2::zeros())
+        move |_, _, _| {
+            canvas.stop_glide();
+            drag_last.set(na::Vector2::zeros());
+        }
     ));
     drag.connect_drag_update(glib::clone!(
         #[weak]
@@ -156,9 +176,14 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
     let swipe = gtk4::GestureDrag::builder().touch_only(true).build();
     let swipe_last = Rc::new(Cell::new(na::Vector2::<f64>::zeros()));
     swipe.connect_drag_begin(glib::clone!(
+        #[weak]
+        canvas,
         #[strong]
         swipe_last,
-        move |_, _, _| swipe_last.set(na::Vector2::zeros())
+        move |_, _, _| {
+            canvas.stop_glide();
+            swipe_last.set(na::Vector2::zeros());
+        }
     ));
     swipe.connect_drag_update(glib::clone!(
         #[weak]
@@ -178,6 +203,21 @@ pub(super) fn setup_controllers(canvas: &InkCanvas) {
         }
     ));
     canvas.add_controller(swipe);
+
+    // A one-finger flick keeps the page gliding.
+    let flick = gtk4::GestureSwipe::builder().touch_only(true).build();
+    flick.connect_swipe(glib::clone!(
+        #[weak]
+        canvas,
+        #[weak]
+        pinch,
+        move |_, vx, vy| {
+            if !canvas.imp().touch_draws.get() && !pinch.is_recognized() {
+                canvas.glide(-na::vector![vx, vy]);
+            }
+        }
+    ));
+    canvas.add_controller(flick);
 
     // 6) Keyboard → engine (e.g. Delete removes a selection, arrows nudge it).
     let keys = gtk4::EventControllerKey::new();
@@ -227,6 +267,14 @@ fn handle_pointer_event(
     let mut widget_flags = WidgetFlags::default();
     let is_stylus = event.device_tool().is_some();
     let modifiers = event.modifier_state();
+
+    // Touching the page stops a glide.
+    if matches!(
+        event.event_type(),
+        gdk::EventType::ButtonPress | gdk::EventType::TouchBegin
+    ) {
+        canvas.stop_glide();
+    }
 
     // Fingers draw only if chosen in Preferences (else touch is for
     // pan/zoom), and we ignore pointer events that GTK emulates from touch.

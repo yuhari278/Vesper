@@ -301,6 +301,7 @@ fn install_base_css() {
                 name.to_lowercase()
             );
         }
+        css += crate::canvas::SCROLL_BARS_CSS;
         let provider = gtk4::CssProvider::new();
         provider.load_from_string(&css);
         gtk4::style_context_add_provider_for_display(
