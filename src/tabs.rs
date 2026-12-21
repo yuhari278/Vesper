@@ -43,6 +43,11 @@ pub struct Note {
     /// For a note imported from Rnote and not saved yet: where Save
     /// suggests putting it (next to the `.rnote`, as `.vspr`).
     pub import_name: RefCell<Option<PathBuf>>,
+    /// Holds the canvas ("canvas") and, while you edit the pages, the page
+    /// manager ("pages").
+    pub stack: gtk4::Stack,
+    /// The page manager, while it is shown.
+    pub pages: RefCell<Option<Rc<crate::pagemanager::PageManager>>>,
 }
 
 pub type NoteRef = Rc<Note>;
@@ -138,17 +143,20 @@ pub fn add(state: &State) -> NoteRef {
         warned_stamp: Cell::new(None),
         file_monitor: RefCell::new(None),
         import_name: RefCell::new(None),
+        stack: gtk4::Stack::new(),
+        pages: RefCell::new(None),
     });
 
     let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     content.append(&crate::canvas::with_scroll_bars(&canvas));
     content.append(&replay.bar);
+    note.stack.add_named(&content, Some("canvas"));
     state.toolbar.follow(&canvas);
     crate::imexport::setup_drop_target(state, &canvas);
     follow_engine(state, &note);
 
     state.notes.borrow_mut().push(note.clone());
-    let page = state.tab_view.append(&content);
+    let page = state.tab_view.append(&note.stack);
     let _ = note.page.set(page.clone());
     update_title(state, &note);
     // The first page is chosen by the tab view itself, before the note
@@ -182,6 +190,7 @@ fn follow_engine(state: &State, note: &NoteRef) {
         };
         if flags.store_modified {
             update_title(&state, &note);
+            crate::pagemanager::note_changed(&note);
         }
         if !is_current(&state, &note) {
             return;

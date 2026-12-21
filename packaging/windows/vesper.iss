@@ -5,7 +5,7 @@
 ; administrator needed).
 
 #define AppName "Vesper"
-#define AppVersion "0.3.0"
+#define AppVersion "0.4.0"
 
 [Setup]
 AppId={{6F1C2B3A-4D5E-4F60-8A7B-9C0D1E2F3A4B}

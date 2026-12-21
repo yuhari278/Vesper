@@ -101,6 +101,12 @@ impl StrokeStore {
         }
     }
 
+    /// Vesper: the layer the stroke is on (e.g. `Document` for a PDF page,
+    /// `Highlighter` for highlights).
+    pub(crate) fn layer_of(&self, key: StrokeKey) -> Option<StrokeLayer> {
+        self.chrono_components.get(key).map(|c| c.layer)
+    }
+
     /// Returns the keys in chronological order, as in first: gets drawn first, last: gets drawn last.
     pub(crate) fn keys_sorted_chrono(&self) -> Vec<StrokeKey> {
         let mut keys = self.stroke_components.keys().collect::<Vec<StrokeKey>>();
