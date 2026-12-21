@@ -558,8 +558,7 @@ impl Toolbar {
         }
         // The tool is stored in the shared pen settings, so this note's
         // engine may still hold the pen of the tool it had before.
-        let flags = canvas.engine_mut().sync_pen_with_config();
-        canvas.handle_widget_flags(flags);
+        canvas.edit(|engine| engine.sync_pen_with_config());
     }
 
     /// Follow `canvas` (a new tab): importing or pasting selects the new
@@ -653,8 +652,7 @@ fn set_tool(target: &Target, tool: Tool, choices: &Choices) {
         }
     };
     if let Some(canvas) = target.canvas() {
-        let flags = canvas.engine_mut().change_pen_style(pen_style);
-        canvas.handle_widget_flags(flags);
+        canvas.edit(|engine| engine.change_pen_style(pen_style));
     }
 }
 
@@ -1185,8 +1183,7 @@ fn select_options(target: &Target, choices: &Choices) -> gtk4::Box {
             target,
             move |color| {
                 if let Some(canvas) = target.canvas() {
-                    let flags = canvas.engine_mut().change_selection_stroke_colors(color);
-                    canvas.handle_widget_flags(flags);
+                    canvas.edit(|engine| engine.change_selection_stroke_colors(color));
                 }
             }
         ),
@@ -1336,8 +1333,7 @@ fn change_text_style(target: &Target, f: impl Fn(&mut TextStyle)) {
         .typewriter_config
         .text_style);
     if let Some(canvas) = target.canvas() {
-        let flags = canvas.engine_mut().text_selection_change_style(f);
-        canvas.handle_widget_flags(flags);
+        canvas.edit(|engine| engine.text_selection_change_style(f));
     }
 }
 
@@ -1348,10 +1344,7 @@ pub const ITALIC: TextAttribute = TextAttribute::Style(FontStyle::Italic);
 
 /// Bold or italic on/off for the selected text (or what's typed next).
 pub fn toggle_text_attribute(canvas: &InkCanvas, attribute: TextAttribute) {
-    let flags = canvas
-        .engine_mut()
-        .text_selection_toggle_attribute(attribute);
-    canvas.handle_widget_flags(flags);
+    canvas.edit(|engine| engine.text_selection_toggle_attribute(attribute));
     canvas.grab_focus(); // keep typing
 }
 
@@ -1480,8 +1473,7 @@ fn text_options(target: &Target, choices: &Choices) -> gtk4::Box {
                     .text_style
                     .color = color;
                 if let Some(canvas) = target.canvas() {
-                    let flags = canvas.engine_mut().text_change_color(color);
-                    canvas.handle_widget_flags(flags);
+                    canvas.edit(|engine| engine.text_change_color(color));
                 }
             }
         ),

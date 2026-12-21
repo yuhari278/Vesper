@@ -126,6 +126,7 @@ pub fn add(state: &State) -> NoteRef {
         crate::theme::apply_dark_pages(&canvas, settings.dark_pages);
         canvas.set_touch_draws(settings.touch_draws);
         canvas.set_pen_pointer(settings.pen_pointer);
+        canvas.set_scroll_speed(settings.scroll_speed.factor());
     }
     let replay = crate::replay::Replay::new(&canvas);
     let note = Rc::new(Note {
@@ -140,7 +141,7 @@ pub fn add(state: &State) -> NoteRef {
     });
 
     let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    content.append(&canvas);
+    content.append(&crate::canvas::with_scroll_bars(&canvas));
     content.append(&replay.bar);
     state.toolbar.follow(&canvas);
     crate::imexport::setup_drop_target(state, &canvas);
@@ -397,7 +398,7 @@ mod tests {
 
     impl Drop for Win {
         fn drop(&mut self) {
-            self.window.destroy();
+            crate::testutil::discard_window(&self.window, &self.state);
         }
     }
 
@@ -584,6 +585,19 @@ mod tests {
             assert!(note_b.canvas.is_modified());
             assert_eq!(strokes_in_file(&b), 2);
             assert_eq!(note_b.canvas.file().as_deref(), Some(b.as_path()));
+        });
+    }
+
+    /// Moving a tab is remembered for next time.
+    #[test]
+    fn a_moved_tab_keeps_its_place_next_time() {
+        gtk4::test_synced(|| {
+            let (_dir, a, b) = two_notes();
+            let w = Win::start(vec![a.clone(), b.clone()]);
+            let note_b = find(&w.state, &b).unwrap();
+            w.state.tab_view.reorder_page(note_b.page.get().unwrap(), 0);
+            let settings = crate::settings::Settings::load();
+            assert_eq!(settings.open_tabs, [b.clone(), a.clone()]);
         });
     }
 

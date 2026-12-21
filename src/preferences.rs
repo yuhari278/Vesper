@@ -1,12 +1,12 @@
 //! The Preferences window (menu → Preferences, Ctrl+,): look, touch screen,
 //! autosave and keyboard shortcuts. Every change applies and is saved at once.
 
-use crate::settings::{DarkPages, HighlightSnap, PenPointer, Renderer, Theme};
+use crate::settings::{DarkPages, HighlightSnap, PenPointer, Renderer, ScrollSpeed, Theme};
 use crate::shortcuts::{self, Shortcut};
 use crate::window::State;
 use adw::prelude::*;
 use glib::translate::IntoGlib;
-use gtk4::{gdk, glib};
+use gtk4::{gdk, gio, glib};
 use std::rc::Rc;
 
 pub fn show(state: &State) {
@@ -194,8 +194,37 @@ fn general_page(state: &State) -> adw::PreferencesPage {
 
     // Touch screen
     let touch = adw::PreferencesGroup::builder()
-        .title("Touch screen")
+        .title("Scrolling and touch")
         .build();
+    const SPEEDS: [(ScrollSpeed, &str); 4] = [
+        (ScrollSpeed::Slow, "Slow"),
+        (ScrollSpeed::Normal, "Normal"),
+        (ScrollSpeed::Fast, "Fast"),
+        (ScrollSpeed::VeryFast, "Very fast"),
+    ];
+    let speed = adw::ComboRow::builder()
+        .title("Scroll speed")
+        .subtitle("How far the mouse wheel and touchpad move the page")
+        .model(&gtk4::StringList::new(&SPEEDS.map(|t| t.1)))
+        .selected(
+            SPEEDS
+                .iter()
+                .position(|t| t.0 == settings.scroll_speed)
+                .unwrap_or(1) as u32,
+        )
+        .build();
+    speed.connect_selected_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            let setting = SPEEDS[row.selected() as usize % SPEEDS.len()].0;
+            for note in state.notes() {
+                note.canvas.set_scroll_speed(setting.factor());
+            }
+            change(&state, |s| s.scroll_speed = setting);
+        }
+    ));
+    touch.add(&speed);
     let draw = adw::SwitchRow::builder()
         .title("Draw with your finger")
         .subtitle(
@@ -293,6 +322,59 @@ fn general_page(state: &State) -> adw::PreferencesPage {
     ));
     graphics.add(&renderer);
     page.add(&graphics);
+
+    // Troubleshooting
+    let troubleshooting = adw::PreferencesGroup::builder()
+        .title("Troubleshooting")
+        .build();
+    let debug_log = adw::SwitchRow::builder()
+        .title("Debug log")
+        .subtitle("Writes errors, warnings and details to a file, to find problems. Send it with your report")
+        .active(settings.debug_log)
+        .build();
+    debug_log.connect_active_notify(glib::clone!(
+        #[weak]
+        state,
+        move |row| {
+            crate::debuglog::set_enabled(row.is_active(), Some(state.window.upcast_ref()));
+            change(&state, |s| s.debug_log = row.is_active());
+        }
+    ));
+    troubleshooting.add(&debug_log);
+    let log_file = adw::ActionRow::builder()
+        .title("Log file")
+        .subtitle(crate::debuglog::log_file().display().to_string())
+        .subtitle_selectable(true)
+        .build();
+    let open = gtk4::Button::builder()
+        .label("Open Folder")
+        .valign(gtk4::Align::Center)
+        .build();
+    open.connect_clicked(glib::clone!(
+        #[weak]
+        state,
+        move |_| {
+            let file = crate::debuglog::log_file();
+            // Show the folder even before anything was logged.
+            let _ = std::fs::create_dir_all(crate::debuglog::log_folder());
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&file);
+            gtk4::FileLauncher::new(Some(&gio::File::for_path(&file))).open_containing_folder(
+                Some(&state.window),
+                gio::Cancellable::NONE,
+                |result| {
+                    if let Err(e) = result {
+                        tracing::warn!("cannot open the log folder: {e}");
+                    }
+                },
+            );
+        }
+    ));
+    log_file.add_suffix(&open);
+    troubleshooting.add(&log_file);
+    page.add(&troubleshooting);
     page
 }
 

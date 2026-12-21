@@ -761,6 +761,7 @@ mod protection_tests {
 
     struct Open {
         window: adw::ApplicationWindow,
+        state: crate::window::State,
         canvas: InkCanvas,
         _app: adw::Application,
     }
@@ -786,7 +787,7 @@ mod protection_tests {
 
     impl Drop for Open {
         fn drop(&mut self) {
-            self.window.destroy();
+            crate::testutil::discard_window(&self.window, &self.state);
         }
     }
 
@@ -805,11 +806,17 @@ mod protection_tests {
 
     /// A window that was started with `file` (like `vesper file`).
     fn open_window(file: &Path) -> Open {
+        // Only this note: no tabs left from other tests.
+        let mut settings = crate::settings::Settings::load();
+        settings.open_tabs.clear();
+        settings.recent_files.clear();
+        settings.save();
         let app = crate::testutil::test_app();
-        let window = crate::window::build(&app, vec![file.to_path_buf()]);
+        let (window, state) = crate::window::build_with_state(&app, vec![file.to_path_buf()]);
         let canvas = find::<InkCanvas>(window.upcast_ref()).unwrap();
         Open {
             window,
+            state,
             canvas,
             _app: app,
         }
@@ -844,8 +851,9 @@ mod protection_tests {
             let (dir, note, open) = open_note(1);
             open.write();
             let theirs = sync_replaces(&note, 3);
-            // Give the file watcher time to look (it must not reload).
-            run_until(|| open.strokes() == 3);
+            // Give the file watcher time to look (it waits 0.7 s); it must
+            // not reload.
+            crate::testutil::run_for(std::time::Duration::from_secs(2));
             assert_eq!(open.strokes(), 2, "your writing must not be replaced");
 
             let _ = WidgetExt::activate_action(&open.window, "win.save", None);

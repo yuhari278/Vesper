@@ -79,6 +79,28 @@ impl StrokeStore {
         self.render_components.get(key).is_some()
     }
 
+    /// The stroke stored now for `key` (tests).
+    #[cfg(test)]
+    pub(crate) fn stroke_arc(&self, key: StrokeKey) -> Option<std::sync::Arc<Stroke>> {
+        self.stroke_components.get(key).cloned()
+    }
+
+    /// The images a stroke is drawn with now (tests).
+    #[cfg(test)]
+    pub(crate) fn rendered_images(&self, key: StrokeKey) -> &[Image] {
+        self.render_components
+            .get(key)
+            .map_or(&[], |c| c.images.as_slice())
+    }
+
+    /// Vesper: whether `stroke` is the stroke stored now for `key` (the very
+    /// same `Arc`: any change makes a new one).
+    pub(crate) fn is_stroke(&self, key: StrokeKey, stroke: &std::sync::Arc<Stroke>) -> bool {
+        self.stroke_components
+            .get(key)
+            .is_some_and(|current| std::sync::Arc::ptr_eq(current, stroke))
+    }
+
     pub(crate) fn render_comp_state(&self, key: StrokeKey) -> Option<RenderCompState> {
         self.render_components
             .get(key)
@@ -210,6 +232,7 @@ impl StrokeStore {
                             key,
                             images,
                             image_scale,
+                            stroke,
                         });
                     }
                     Err(e) => {
@@ -247,16 +270,34 @@ impl StrokeStore {
         viewport: Aabb,
         image_scale: f64,
     ) {
+        // Vesper: working out every stroke's bounds took ~2 ms per view change
+        // in a note of 2,000 strokes. The rtree finds the strokes near the
+        // view; of the others only those still drawn are checked (their
+        // drawing may have to go, and a stroke being written isn't in the
+        // rtree at its full size yet). Far strokes without a drawing are left.
+        let near = self
+            .key_tree
+            .keys_intersecting_bounds(
+                viewport.extend_by(viewport.extents() * KEEP_RENDERING_MARGIN_FACTOR),
+            )
+            .into_iter()
+            .collect::<std::collections::HashSet<StrokeKey>>();
         let keys = self.render_components.keys().collect::<Vec<StrokeKey>>();
 
         for key in keys {
-            self.regenerate_stroke_rendering_in_viewport_threaded(
-                tasks_tx.clone(),
-                force_regenerate,
-                key,
-                viewport,
-                image_scale,
-            );
+            let drawn = self
+                .render_components
+                .get(key)
+                .is_some_and(|c| c.state != RenderCompState::Dirty || !c.images.is_empty());
+            if drawn || near.contains(&key) {
+                self.regenerate_stroke_rendering_in_viewport_threaded(
+                    tasks_tx.clone(),
+                    force_regenerate,
+                    key,
+                    viewport,
+                    image_scale,
+                );
+            }
         }
     }
 
@@ -338,6 +379,7 @@ impl StrokeStore {
                             key,
                             images,
                             image_scale,
+                            stroke,
                         });
                     }
                     Err(e) => {

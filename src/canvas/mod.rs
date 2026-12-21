@@ -13,6 +13,9 @@
 
 mod input;
 mod pointer;
+mod scrolling;
+
+pub use scrolling::{CSS as SCROLL_BARS_CSS, with_scroll_bars};
 
 use gtk4::{glib, graphene, prelude::*, subclass::prelude::*};
 use p2d::bounding_volume::{Aabb, BoundingVolume};
@@ -24,6 +27,16 @@ use vesper_engine::document::DocumentConfig;
 use vesper_engine::engine::{EngineConfigShared, EngineSnapshot};
 use vesper_engine::ext::GrapheneRectExt;
 use vesper_engine::{Camera, Engine, WidgetFlags, image};
+
+/// Whether the strokes must be rendered for `view`: it is not inside the
+/// view they were last rendered for (`rendered`), give or take a margin.
+pub(crate) fn view_needs_render(rendered: Option<Aabb>, view: Aabb) -> bool {
+    rendered.is_none_or(|rendered| {
+        !rendered
+            .extend_by(rendered.extents() * image::VIEWPORT_EXTENTS_MARGIN_FACTOR * 0.8)
+            .contains(&view)
+    })
+}
 
 /// Callback the window registers to refresh its buttons after engine changes.
 type UiUpdateFn = Box<dyn Fn(&InkCanvas, &WidgetFlags)>;
@@ -40,8 +53,6 @@ mod imp {
         pub(super) ui_update: RefCell<Vec<UiUpdateFn>>,
         /// Last pointer position over the canvas (used as the zoom center).
         pub(super) pointer_pos: Cell<Option<na::Vector2<f64>>>,
-        /// Part of the document already rendered; see `size_allocate`.
-        pub(super) old_viewport: Cell<Option<Aabb>>,
         /// We center the document once, on the first layout.
         pub(super) initialized: Cell<bool>,
         /// True while a frame callback for an engine animation is running.
@@ -65,6 +76,13 @@ mod imp {
         /// Keyboard input, and the input method used while typing in a text
         /// box (accents, compose key, other scripts). Set up in `input.rs`.
         pub(super) keys: RefCell<Option<(gtk4::EventControllerKey, gtk4::IMMulticontext)>>,
+        /// The scroll bars over the canvas (see `scrolling.rs`).
+        pub(super) scroll_bars: RefCell<Option<std::rc::Rc<scrolling::ScrollBars>>>,
+        /// A glide after a flick: its speed now, and whether it runs.
+        pub(super) glide_velocity: Cell<na::Vector2<f64>>,
+        pub(super) gliding: Cell<bool>,
+        /// Wheel and touchpad scrolling, times normal (Preferences).
+        pub(super) scroll_speed: Cell<f64>,
     }
 
     #[glib::object_subclass]
@@ -83,6 +101,7 @@ mod imp {
             obj.set_vexpand(true);
             obj.set_focusable(true); // needed to receive key presses
             obj.set_overflow(gtk4::Overflow::Hidden);
+            self.scroll_speed.set(1.0);
 
             // Give the engine its settings.
             let flags = self
@@ -97,8 +116,7 @@ mod imp {
             // Re-render sharply when the window moves to a HiDPI screen.
             obj.connect_scale_factor_notify(|canvas| {
                 let scale = canvas.scale_factor() as f64;
-                let flags = canvas.engine_mut().set_scale_factor(scale);
-                canvas.handle_widget_flags(flags);
+                canvas.edit(|engine| engine.set_scale_factor(scale));
             });
         }
 
@@ -132,23 +150,21 @@ mod imp {
             let _ = engine.update_background_rendering_current_viewport();
 
             // Re-render strokes only when the view moved outside the area
-            // we already rendered (plus a margin). Same idea as Rnote.
-            let needs_render = match self.old_viewport.get() {
-                Some(old) => !old
-                    .extend_by(old.extents() * image::VIEWPORT_EXTENTS_MARGIN_FACTOR * 0.8)
-                    .contains(&new_viewport),
-                None => true,
-            };
-            if needs_render {
-                self.old_viewport.set(Some(new_viewport));
+            // last rendered (plus a margin). Same idea as Rnote, but the
+            // engine remembers that area: it also renders by itself (undo,
+            // edits), and a view remembered here missed those, leaving
+            // strokes undrawn or out of date when scrolled into view.
+            if view_needs_render(engine.content_rendered_viewport(), new_viewport) {
                 let _ = engine.update_content_rendering_current_viewport();
             }
             drop(engine);
+            obj.sync_scroll_bars();
             obj.queue_draw();
         }
 
         /// Called by GTK to draw the canvas.
         fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+            let started = Instant::now();
             let obj = self.obj();
             let bounds = Aabb::new_positive(
                 na::point![0.0, 0.0],
@@ -167,6 +183,11 @@ mod imp {
                 snapshot.pop();
             }
             snapshot.pop();
+            // A frame should take well under 16 ms; note slow ones.
+            let took = started.elapsed();
+            if took.as_millis() >= 50 {
+                tracing::warn!("drawing the page took {} ms", took.as_millis());
+            }
         }
     }
 }
@@ -193,8 +214,7 @@ impl InkCanvas {
     pub fn with_config(config: &EngineConfigShared) -> Self {
         let canvas = Self::new();
         canvas.imp().config.replace(config.clone());
-        let flags = canvas.engine_mut().install_config(config);
-        canvas.handle_widget_flags(flags);
+        canvas.edit(|engine| engine.install_config(config));
         canvas
     }
 
@@ -236,6 +256,12 @@ impl InkCanvas {
         self.imp().ui_update.borrow_mut().push(Box::new(f));
     }
 
+    /// Change the note with `change` and update the canvas for it.
+    pub fn edit(&self, change: impl FnOnce(&mut Engine) -> WidgetFlags) {
+        let flags = change(&mut self.engine_mut());
+        self.handle_widget_flags(flags);
+    }
+
     /// Every engine call returns `WidgetFlags` saying what must be updated.
     /// This is the single place where we act on them.
     pub fn handle_widget_flags(&self, flags: WidgetFlags) {
@@ -258,7 +284,7 @@ impl InkCanvas {
         if flags.zoomed {
             // After a zoom, everything visible must be re-rendered at the new
             // resolution, so forget the previously rendered area.
-            self.imp().old_viewport.set(None);
+            self.engine_mut().forget_content_rendered_viewport();
             self.queue_allocate();
         }
         for f in self.imp().ui_update.borrow().iter() {
@@ -299,7 +325,7 @@ impl InkCanvas {
         flags |= self
             .engine_mut()
             .set_scale_factor(self.scale_factor() as f64);
-        self.imp().old_viewport.set(None);
+        self.engine_mut().forget_content_rendered_viewport();
         self.set_file(file);
         self.handle_widget_flags(flags);
         self.set_modified(false);
@@ -317,7 +343,7 @@ impl InkCanvas {
                 | engine.return_to_origin(Some(self.width() as f64))
         };
         flags.refresh_ui = true;
-        self.imp().old_viewport.set(None);
+        self.engine_mut().forget_content_rendered_viewport();
         self.set_file(None);
         self.handle_widget_flags(flags);
         self.set_modified(false);
@@ -333,13 +359,11 @@ impl InkCanvas {
     }
 
     pub fn undo(&self) {
-        let flags = self.engine_mut().undo(Instant::now());
-        self.handle_widget_flags(flags);
+        self.edit(|engine| engine.undo(Instant::now()));
     }
 
     pub fn redo(&self) {
-        let flags = self.engine_mut().redo(Instant::now());
-        self.handle_widget_flags(flags);
+        self.edit(|engine| engine.redo(Instant::now()));
     }
 
     /// Multiply the zoom by `factor`, keeping the point `focus` (in widget
@@ -365,8 +389,7 @@ impl InkCanvas {
     /// Move the view by `delta` pixels.
     pub fn pan_by(&self, delta: na::Vector2<f64>) {
         let offset = self.engine_ref().camera.offset();
-        let flags = self.engine_mut().camera_set_offset_expand(offset + delta);
-        self.handle_widget_flags(flags);
+        self.edit(|engine| engine.camera_set_offset_expand(offset + delta));
     }
 
     /// The engine runs slow work (e.g. rendering images, zoom timeouts) in the

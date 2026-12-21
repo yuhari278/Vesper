@@ -22,5 +22,8 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | U7 | [A small pen pointer](U7-pen-pointer.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
 | U8 | [Quick wins: underline/strike-through, vertical space, laser, better lasso](U8-quick-wins.md) | ✅ Done (self-tested) · ⚠️ try with your pen |
 | U9 | [Faster undo, redo, scrolling and zoom](U9-speed-ups.md) | ✅ Done (measured) · ⚠️ try it |
+| U10 | [Scroll bars, faster wheel, gliding flicks](U10-scrolling.md) | ✅ Done (self-tested) · ⚠️ try with touchpad and touch |
+| U11 | [Debug log](U11-debug-log.md) | ✅ Done (self-tested) |
+| U12 | [Debug review: two rendering fixes, faster undo and zoom, steadier tests](U12-debug-review.md) | ✅ Done (tested, measured) · ⚠️ 4 questions |
 
 Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).

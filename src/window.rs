@@ -441,6 +441,16 @@ pub fn build_with_state(
             }
         });
         window.add_action(&action);
+
+        // "win.debug-scroll" scrolls down by pixels (VESPER_SCREENSHOT_SCROLL).
+        let action = gio::SimpleAction::new("debug-scroll", Some(glib::VariantTy::DOUBLE));
+        let weak = Rc::downgrade(&state);
+        action.connect_activate(move |_, param| {
+            if let (Some(state), Some(dy)) = (weak.upgrade(), param.and_then(|p| p.get::<f64>())) {
+                state.canvas().pan_by(na::vector![0.0, dy]);
+            }
+        });
+        window.add_action(&action);
     }
 
     // --- Sidebar ----------------------------------------------------------

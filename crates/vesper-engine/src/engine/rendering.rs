@@ -91,6 +91,7 @@ impl Engine {
     /// Update the content rendering for the current viewport.
     pub fn update_content_rendering_current_viewport(&mut self) -> WidgetFlags {
         let mut widget_flags = WidgetFlags::default();
+        self.content_rendered_viewport = Some(self.camera.viewport());
         self.store.regenerate_rendering_in_viewport_threaded(
             self.engine_tasks_tx(),
             false,
@@ -109,9 +110,23 @@ impl Engine {
             | self.update_content_rendering_current_viewport()
     }
 
+    /// Vesper: the view the strokes were last rendered for (by the canvas or
+    /// by the engine itself, e.g. after undo). Strokes outside it (plus a
+    /// margin) may not be drawn yet.
+    pub fn content_rendered_viewport(&self) -> Option<p2d::bounding_volume::Aabb> {
+        self.content_rendered_viewport
+    }
+
+    /// Vesper: forget the rendered view, so the canvas renders again at its
+    /// next layout (after a zoom, or another note was loaded).
+    pub fn forget_content_rendered_viewport(&mut self) {
+        self.content_rendered_viewport = None;
+    }
+
     /// Clear the rendering of the entire engine (e.g. when it becomes off-screen).
     pub fn clear_rendering(&mut self) -> WidgetFlags {
         let mut widget_flags = WidgetFlags::default();
+        self.content_rendered_viewport = None;
         self.store.clear_rendering();
         self.background_tile_image.take();
         self.origin_indicator_image.take();
