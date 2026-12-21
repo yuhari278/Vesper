@@ -30,7 +30,9 @@ mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/vesper/data" "$ROOT/usr/bin" \
     "$ROOT/usr/share/applications" "$ROOT/usr/share/icons/hicolor/scalable/apps" \
     "$ROOT/usr/share/mime/packages" "$ROOT/usr/share/doc/vesper"
 install -m 755 "${CARGO_TARGET_DIR:-$SRC/target}/release/vesper" "$ROOT/usr/lib/vesper/vesper"
-strip --strip-unneeded "$ROOT/usr/lib/vesper/vesper"
+# Keep the function names (only debug info goes): a crash report
+# (`coredumpctl info`) then says where in Vesper it happened.
+strip --strip-debug "$ROOT/usr/lib/vesper/vesper"
 cp -r "$SRC/data/icons" "$SRC/data/fonts" "$SRC/data/themes" "$ROOT/usr/lib/vesper/data/"
 ln -s ../lib/vesper/vesper "$ROOT/usr/bin/vesper"
 install -m 644 "$SRC/packaging/linux/$APP_ID.desktop" "$ROOT/usr/share/applications/"

@@ -57,8 +57,8 @@ fn main() -> gtk4::glib::ExitCode {
     }
 
     // How GTK draws (Preferences → Graphics → Renderer). Automatic uses
-    // OpenGL with NVIDIA's driver, where GTK's default (Vulkan) left bits
-    // of old text on screen. GSK_RENDERER=… set by you still wins.
+    // OpenGL on Linux (see `Renderer::Automatic`). GSK_RENDERER=… set by
+    // you still wins.
     if std::env::var_os("GSK_RENDERER").is_none()
         && let Some(renderer) = settings::Settings::load().renderer.gsk_name()
     {

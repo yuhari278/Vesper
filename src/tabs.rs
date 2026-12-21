@@ -261,6 +261,8 @@ pub fn update_title(state: &State, note: &Note) {
             .as_deref()
             .map(|f| f.display().to_string())
             .unwrap_or_else(|| "Not saved yet".into());
+        // The tab's tooltip is markup: a "&" in a folder name would hide it.
+        let tip = glib::markup_escape_text(&tip).to_string();
         if page.tooltip().as_deref() != Some(tip.as_str()) {
             page.set_tooltip(&tip);
         }

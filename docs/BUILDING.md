@@ -30,7 +30,7 @@ Uninstall with `packaging/linux/install.sh --remove`. `PREFIX=/other/dir` instal
    packaging/windows/build.sh
    ```
    The script installs Rust, GTK 4 and libadwaita (MSYS2 packages), builds Vesper, and collects everything into `dist/vesper/`. Start `dist\vesper\bin\vesper.exe`. The folder can be copied to any Windows PC.
-4. Optional installer: install Inno Setup 6, open `packaging/windows/vesper.iss`, press **Compile**. You get `dist/vesper-0.4.0-setup.exe`. It installs for your user only, adds a Start-menu entry, and opens `.vspr` notes with Vesper (opening `.rnote` files too is an option).
+4. Optional installer: install Inno Setup 6, open `packaging/windows/vesper.iss`, press **Compile**. You get `dist/vesper-0.4.1-setup.exe`. It installs for your user only, adds a Start-menu entry, and opens `.vspr` notes with Vesper (opening `.rnote` files too is an option).
 
 Releases get these files without a Windows PC: publishing a release on GitHub starts the **Windows build** workflow (`.github/workflows/windows.yml`), which does the steps above on GitHub's Windows computers and attaches `vesper-<version>-setup.exe` and a portable zip to the release.
 

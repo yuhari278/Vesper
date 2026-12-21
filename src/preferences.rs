@@ -303,7 +303,7 @@ fn general_page(state: &State) -> adw::PreferencesPage {
     ];
     let renderer = adw::ComboRow::builder()
         .title("Renderer")
-        .subtitle("How the window is drawn. Automatic: OpenGL with NVIDIA’s driver, otherwise GTK’s choice. Software: without the graphics card (slow)")
+        .subtitle("How the window is drawn. Automatic: OpenGL on Linux, otherwise GTK’s choice. Software: without the graphics card (slow)")
         .model(&gtk4::StringList::new(&RENDERERS.map(|t| t.1)))
         .selected(
             RENDERERS

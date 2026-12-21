@@ -300,3 +300,179 @@ fn the_eraser_removes_what_it_touches_and_undo_brings_it_back() {
     let _ = engine.undo(Instant::now());
     assert_eq!(count(&engine), 2);
 }
+
+/// Many highlights on a PDF page: how drawing one more highlight, and
+/// drawing the screen, grow with the number of highlights (and memory).
+/// `VESPER_HIGHLIGHTS=1000` sets how many.
+#[test]
+#[ignore = "speed test: run by hand"]
+fn many_highlights() {
+    use gtk4::{gdk, gsk, prelude::*};
+    use vesper_compose::Color;
+    use vesper_engine::pens::pensconfig::brushconfig::BrushStyle;
+    gtk4::test_synced(|| {
+        let total: usize = std::env::var("VESPER_HIGHLIGHTS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+        let config = EngineConfigShared::default();
+        {
+            let mut c = config.write();
+            let prefs = &mut c.import_prefs.pdf_import_prefs;
+            prefs.page_width_perc = 100.0;
+            prefs.adjust_document = true;
+            let brush = &mut c.pens_config.brush_config;
+            brush.style = BrushStyle::Marker;
+            brush.marker_options.stroke_color = Some(Color::new(1.0, 0.92, 0.23, 1.0));
+            brush.marker_options.stroke_width = 30.0;
+        }
+        let mut engine = Engine::default();
+        let _ = engine.install_config(&config);
+        // `VESPER_HL_NOTE`: start from (a copy of) a real note instead.
+        if let Ok(path) = std::env::var("VESPER_HL_NOTE") {
+            let bytes = std::fs::read(&path).unwrap();
+            let snapshot = block_on(crate::notefile::decode(bytes)).unwrap();
+            let _ = engine.load_snapshot(snapshot);
+            let content = engine.extract_document_content();
+            println!(
+                "{path}: {} items, document {:.0} x {:.0}",
+                content.strokes.len(),
+                engine.document.config.format.width(),
+                engine.document.height
+            );
+        } else {
+            let receiver = engine.generate_pdf_pages_from_bytes(
+                tiny_pdf(1),
+                na::vector![0.0, 0.0],
+                None,
+                None,
+            );
+            let pages = block_on(receiver).unwrap().unwrap();
+            let _ = engine.import_generated_content(pages, true);
+        }
+        let _ = engine.change_pen_style(PenStyle::Brush);
+        let mut run = Run::new(engine);
+        if let Ok(zoom) = std::env::var("VESPER_HL_ZOOM") {
+            let _ = run
+                .engine
+                .handle_engine_task(EngineTask::Zoom(zoom.parse().unwrap()));
+        }
+        let origin = run.engine.camera.viewport().mins.coords;
+        let _ = run.engine.update_rendering_current_viewport();
+        run.settle(Instant::now(), Duration::ZERO);
+
+        let renderer: gsk::Renderer = if std::env::var("VESPER_HL_VULKAN").is_ok() {
+            unsafe extern "C" {
+                fn gsk_vulkan_renderer_new() -> *mut gtk4::gsk::ffi::GskRenderer;
+            }
+            use gtk4::glib::translate::FromGlibPtrFull;
+            unsafe { gsk::Renderer::from_glib_full(gsk_vulkan_renderer_new()) }
+        } else {
+            gsk::GLRenderer::new().upcast()
+        };
+        renderer
+            .realize_for_display(&gdk::Display::default().unwrap())
+            .unwrap();
+        let frame = |engine: &Engine| {
+            let start = Instant::now();
+            let snapshot = gtk4::Snapshot::new();
+            let bounds =
+                p2d::bounding_volume::Aabb::new(na::point![0.0, 0.0], na::point![VIEW.0, VIEW.1]);
+            engine.draw_to_gtk_snapshot(&snapshot, bounds).unwrap();
+            let node = snapshot.to_node().unwrap();
+            let built = start.elapsed();
+            let viewport = gtk4::graphene::Rect::new(0.0, 0.0, VIEW.0 as f32, VIEW.1 as f32);
+            let _texture = renderer.render_texture(node, Some(&viewport));
+            (built, start.elapsed())
+        };
+        let rss_mb = || {
+            let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+            let pages: f64 = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
+            pages * 4096.0 / 1e6
+        };
+        println!(
+            "{:>6} {:>8} {:>12} {:>12} {:>12} {:>9}",
+            "count", "strokes", "draw one ms", "frame build", "frame total", "memory MB"
+        );
+        for i in 0..total {
+            // Along the 5 text lines (snaps) and across the page (free).
+            let line = (i % 5) as f64;
+            let y = if i % 2 == 0 {
+                146.0 + 45.0 * line
+            } else {
+                400.0 + (i % 40) as f64 * 15.0
+            };
+            let x = 120.0 + (i % 7) as f64 * 20.0;
+            let (x, y) = (x + origin.x, y + origin.y);
+            let start = Instant::now();
+            draw_stroke(&mut run.engine, &[(x, y), (x + 200.0, y + 2.0)]);
+            let s = run.settle(start, start.elapsed());
+            if (i + 1) % (total / 10).max(1) == 0 {
+                let (built, all) = frame(&run.engine);
+                let strokes = run.engine.extract_document_content().strokes.len();
+                println!(
+                    "{:>6} {:>8} {:>12.1} {:>12.1} {:>12.1} {:>9.0}",
+                    i + 1,
+                    strokes,
+                    s.time.as_secs_f64() * 1000.0,
+                    built.as_secs_f64() * 1000.0,
+                    all.as_secs_f64() * 1000.0,
+                    rss_mb()
+                );
+            }
+        }
+        // Real use: a frame for every pen movement while a highlight is
+        // drawn. Draw 20 more highlights that way and watch memory.
+        let before = rss_mb();
+        let mut worst = Duration::ZERO;
+        let mut frames = 0;
+        let start_all = Instant::now();
+        for k in 0..20 {
+            let y = 146.0 + 45.0 * (k % 5) as f64 + origin.y;
+            let t0 = Instant::now();
+            let n = 120;
+            for j in 0..=n {
+                let x = 120.0 + 300.0 * j as f64 / n as f64 + origin.x;
+                let element = vesper_compose::penpath::Element::new(na::vector![x, y], 0.5);
+                let event = if j == n {
+                    vesper_compose::penevent::PenEvent::Up {
+                        element,
+                        modifier_keys: Default::default(),
+                    }
+                } else {
+                    vesper_compose::penevent::PenEvent::Down {
+                        element,
+                        modifier_keys: Default::default(),
+                    }
+                };
+                let _ = run.engine.handle_pen_event(
+                    event,
+                    None,
+                    t0 + Duration::from_millis(5 * j as u64),
+                );
+                while let Ok(Some(task)) = block_on(gtk4::glib::future_with_timeout(
+                    Duration::from_millis(1),
+                    run.tasks.recv(),
+                )) {
+                    let _ = run.engine.handle_engine_task(task);
+                }
+                let (_, all) = frame(&run.engine);
+                worst = worst.max(all);
+                frames += 1;
+            }
+        }
+        println!(
+            "while drawing: {frames} frames, {:.1} ms each on average, worst {:.1} ms, memory {before:.0} -> {:.0} MB",
+            start_all.elapsed().as_secs_f64() * 1000.0 / frames as f64,
+            worst.as_secs_f64() * 1000.0,
+            rss_mb()
+        );
+        // Idle screen redrawn 500 times: memory must not keep growing.
+        let before = rss_mb();
+        for _ in 0..500 {
+            frame(&run.engine);
+        }
+        println!("500 more frames: memory {before:.0} -> {:.0} MB", rss_mb());
+        renderer.unrealize();
+    });
+}
