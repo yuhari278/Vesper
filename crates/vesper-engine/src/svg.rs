@@ -1,5 +1,5 @@
 // Imports
-use crate::image::{Image, ImageMemoryFormat, convert_image_bgra_to_rgba};
+use crate::image::{Image, ImageMemoryFormat, surface_into_rgba_bytes};
 use anyhow::Context;
 use once_cell::sync::Lazy;
 use p2d::bounding_volume::{Aabb, BoundingVolume};
@@ -216,7 +216,7 @@ impl Svg {
         let width_scaled = ((bounds.extents()[0]) * image_scale).round() as u32;
         let height_scaled = ((bounds.extents()[1]) * image_scale).round() as u32;
 
-        let mut surface = cairo::ImageSurface::create(
+        let surface = cairo::ImageSurface::create(
                 cairo::Format::ARgb32,
                 width_scaled as i32,
                 height_scaled as i32,
@@ -258,17 +258,8 @@ impl Svg {
                 .map_err(|e| anyhow::anyhow!("rendering rsvg document failed, Err: {e:?}"))?;
         }
 
-        let data = surface
-            .data()
-            .map_err(|e| anyhow::anyhow!("accessing imagesurface data failed, Err: {e:?}"))?
-            .to_vec();
-
         Ok(Image {
-            data: glib::Bytes::from_owned(convert_image_bgra_to_rgba(
-                width_scaled,
-                height_scaled,
-                data,
-            )),
+            data: surface_into_rgba_bytes(surface)?,
             rect: Rectangle::from_p2d_aabb(bounds),
             pixel_width: width_scaled,
             pixel_height: height_scaled,

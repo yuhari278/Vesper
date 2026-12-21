@@ -291,6 +291,7 @@ fn sample_note() -> EngineSnapshot {
         stroke_components: Arc::new(stroke_components),
         chrono_components: Arc::new(chrono_components),
         chrono_counter: 100,
+        geometry_ready: false,
     }
 }
 
@@ -577,4 +578,26 @@ fn real_rnote_notes_look_exactly_the_same() {
             assert!(before == after, "{} looks different", path.display());
         }
     });
+}
+
+/// An opened note's strokes have their outlines (bounds, hitboxes) worked
+/// out while it is read, exactly as the window would work them out (they
+/// are needed to erase and select).
+#[test]
+fn opened_strokes_have_their_outlines() {
+    use vesper_compose::shapes::Shapeable;
+    use vesper_engine::strokes::Content;
+    let bytes = to_bytes(&sample_note()).unwrap();
+    let opened = from_bytes(&bytes).unwrap();
+    assert!(opened.geometry_ready);
+    let mut checked = 0;
+    for stroke in opened.stroke_components.values() {
+        let mut again = (**stroke).clone();
+        again.update_geometry();
+        assert_eq!(stroke.bounds(), again.bounds());
+        assert_eq!(stroke.hitboxes(), again.hitboxes());
+        assert!(!stroke.hitboxes().is_empty());
+        checked += 1;
+    }
+    assert!(checked > 5, "only {checked} strokes");
 }

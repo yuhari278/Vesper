@@ -200,15 +200,14 @@ impl Image {
     }
 
     pub fn try_from_cairo_surface(
-        mut surface: cairo::ImageSurface,
+        surface: cairo::ImageSurface,
         bounds: Aabb,
     ) -> anyhow::Result<Self> {
         let width = surface.width() as u32;
         let height = surface.height() as u32;
-        let data = surface.data()?.to_vec();
 
         Ok(Image {
-            data: glib::Bytes::from_owned(convert_image_bgra_to_rgba(width, height, data)),
+            data: surface_into_rgba_bytes(surface)?,
             rect: Rectangle::from_p2d_aabb(bounds),
             pixel_width: width,
             pixel_height: height,
@@ -293,6 +292,22 @@ impl Image {
         self.assert_valid()?;
 
         let memtexture = self.to_memtexture()?;
+        let affine = &self.rect.transform.affine;
+        let only_moved = affine[(0, 0)] == 1.0
+            && affine[(1, 1)] == 1.0
+            && affine[(0, 1)] == 0.0
+            && affine[(1, 0)] == 0.0;
+        if only_moved {
+            // Vesper: stroke pictures are only moved (never turned or
+            // stretched), so put the picture in place directly instead of
+            // wrapping it in a transform node (one GTK object less each).
+            let place = na::vector![affine[(0, 2)], affine[(1, 2)]];
+            let aabb = self.rect.cuboid.local_aabb();
+            let bounds = p2d::bounding_volume::Aabb::new(aabb.mins + place, aabb.maxs + place);
+            return Ok(
+                gsk::TextureNode::new(&memtexture, &graphene::Rect::from_p2d_aabb(bounds)).upcast(),
+            );
+        }
         let texture_node = gsk::TextureNode::new(
             &memtexture,
             &graphene::Rect::from_p2d_aabb(self.rect.cuboid.local_aabb()),
@@ -330,7 +345,7 @@ impl Image {
         let width_scaled = ((bounds.extents()[0]) * image_scale).round() as u32;
         let height_scaled = ((bounds.extents()[1]) * image_scale).round() as u32;
 
-        let mut image_surface = cairo::ImageSurface::create(
+        let image_surface = cairo::ImageSurface::create(
             cairo::Format::ARgb32,
             width_scaled as i32,
             height_scaled as i32,
@@ -351,17 +366,8 @@ impl Image {
             draw_func(&cairo_cx)?;
         }
 
-        let data = image_surface
-            .data()
-            .map_err(|e| anyhow::anyhow!("accessing image surface data failed, Err: {e:?}"))?
-            .to_vec();
-
         Ok(Image {
-            data: glib::Bytes::from_owned(convert_image_bgra_to_rgba(
-                width_scaled,
-                height_scaled,
-                data,
-            )),
+            data: surface_into_rgba_bytes(image_surface)?,
             rect: Rectangle::from_p2d_aabb(bounds),
             pixel_width: width_scaled,
             pixel_height: height_scaled,
@@ -389,9 +395,83 @@ impl Image {
     }
 }
 
-pub(super) fn convert_image_bgra_to_rgba(_width: u32, _height: u32, mut bytes: Vec<u8>) -> Vec<u8> {
-    for src in bytes.as_chunks_mut::<4>().0 {
-        src.swap(0, 2); // BGRA -> RGBA: swap blue and red
+/// The pixels of a cairo picture, as RGBA (cairo draws BGRA).
+///
+/// Vesper: takes the picture's own pixels and swaps red and blue in place,
+/// instead of copying them first (one copy less of every stroke picture
+/// drawn in the background).
+pub(super) fn surface_into_rgba_bytes(surface: cairo::ImageSurface) -> anyhow::Result<glib::Bytes> {
+    // ARGB32 rows have no padding at the end (4 bytes per pixel).
+    if surface.stride() != surface.width() * 4 {
+        anyhow::bail!("unexpected cairo picture row length {}", surface.stride());
     }
-    bytes
+    let mut data = surface
+        .take_data()
+        .map_err(|e| anyhow::anyhow!("taking the picture's pixels failed, Err: {e:?}"))?;
+    for pixel in data.as_mut().as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2); // BGRA -> RGBA: swap blue and red
+    }
+    Ok(glib::Bytes::from_owned(data))
+}
+
+#[cfg(all(test, feature = "ui"))]
+mod tests {
+    use super::*;
+    use gtk4::gsk;
+
+    /// A stroke picture goes exactly where its rectangle is, with or without
+    /// the transform node (only used when the picture is turned).
+    #[test]
+    fn pictures_are_put_where_their_rectangle_is() {
+        let bounds = Aabb::new(na::point![100.0, 50.0], na::point![140.0, 90.0]);
+        let image = Image::gen_with_cairo(
+            |cx| {
+                cx.set_source_rgb(1.0, 0.0, 0.0);
+                cx.paint()?;
+                Ok(())
+            },
+            bounds,
+            1.0,
+        )
+        .unwrap();
+        // Red stays red: the pixels were turned from cairo's BGRA into RGBA.
+        let middle =
+            ((image.pixel_height / 2 * image.pixel_width + image.pixel_width / 2) * 4) as usize;
+        assert_eq!(&image.data[middle..middle + 4], &[255, 0, 0, 255]);
+
+        let expected = image.rect.bounds();
+        let node = image.to_rendernode().unwrap();
+        assert_eq!(node.node_type(), gsk::RenderNodeType::TextureNode);
+        let b = node.bounds();
+        assert_eq!(
+            (
+                b.x() as f64,
+                b.y() as f64,
+                b.width() as f64,
+                b.height() as f64
+            ),
+            (
+                expected.mins[0],
+                expected.mins[1],
+                expected.extents()[0],
+                expected.extents()[1]
+            )
+        );
+
+        // Turned a quarter: still a transform node, same middle.
+        let mut turned = image.clone();
+        turned
+            .rect
+            .transform
+            .append_rotation_wrt_point_mut(std::f64::consts::FRAC_PI_2, expected.center());
+        let node = turned.to_rendernode().unwrap();
+        assert_eq!(node.node_type(), gsk::RenderNodeType::TransformNode);
+        let b = node.bounds();
+        let middle = (
+            b.x() as f64 + b.width() as f64 / 2.0,
+            b.y() as f64 + b.height() as f64 / 2.0,
+        );
+        assert!((middle.0 - expected.center()[0]).abs() < 0.01);
+        assert!((middle.1 - expected.center()[1]).abs() < 0.01);
+    }
 }

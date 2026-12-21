@@ -561,9 +561,11 @@ impl Toolbar {
         canvas.edit(|engine| engine.sync_pen_with_config());
     }
 
-    /// Follow `canvas` (a new tab): importing or pasting selects the new
-    /// content and switches its engine to the selector; show that in the
-    /// tool bar too.
+    /// Follow `canvas` (a new tab): when its engine changes tools by itself
+    /// (pasting or importing selects the new content with the Select
+    /// tool), show that tool in the bar too. Otherwise the bar shows one
+    /// tool, the note uses another, and clicking the shown tool does
+    /// nothing because it is already chosen.
     pub fn follow(&self, canvas: &InkCanvas) {
         let (tools, target) = (self.tools.downgrade(), self.target.clone());
         canvas.connect_ui_update(move |canvas, flags| {
@@ -571,14 +573,37 @@ impl Toolbar {
             if !flags.refresh_ui || target.canvas().as_ref() != Some(canvas) {
                 return;
             }
-            let selecting = matches!(
-                canvas.engine_ref().current_pen_style_w_override(),
-                PenStyle::Selector
+            let shown = tools.active_name().as_deref().and_then(Tool::from_id);
+            // The chosen tool, not a temporary one (the stylus's eraser end).
+            let engine = canvas.engine_ref();
+            let marker = matches!(
+                target.engine_config().read().pens_config.brush_config.style,
+                BrushStyle::Marker
             );
-            if selecting && tools.active_name().as_deref() != Some(Tool::Select.id()) {
-                tools.set_active_name(Some(Tool::Select.id()));
+            let used = tool_for(engine.current_pen_style(), marker, shown);
+            drop(engine);
+            if Some(used) != shown {
+                tools.set_active_name(Some(used.id()));
             }
         });
+    }
+}
+
+/// The tool bar tool for the engine's pen style (`marker`: the brush is the
+/// highlighter). Pen and highlighter share the engine's brush, so while one
+/// of them is `shown` the brush means that one.
+fn tool_for(style: PenStyle, marker: bool, shown: Option<Tool>) -> Tool {
+    match style {
+        PenStyle::Brush => match shown {
+            Some(tool @ (Tool::Pen | Tool::Highlighter)) => tool,
+            _ if marker => Tool::Highlighter,
+            _ => Tool::Pen,
+        },
+        PenStyle::Eraser => Tool::Eraser,
+        PenStyle::Selector => Tool::Select,
+        PenStyle::Shaper => Tool::Shapes,
+        PenStyle::Typewriter => Tool::Text,
+        PenStyle::Tools => Tool::More,
     }
 }
 
@@ -1171,23 +1196,34 @@ fn select_options(target: &Target, choices: &Choices) -> gtk4::Box {
     ));
     row.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
 
-    // Recolor the selected strokes (plain buttons: each click applies a color).
-    let recolor = gtk4::Label::new(Some("Recolor:"));
-    recolor.add_css_class("dim-label");
-    row.append(&recolor);
-    row.append(&color_palette(
+    // Recolor the selected strokes: one button, its colors in a popup
+    // (plain buttons: each click applies a color).
+    let popover = gtk4::Popover::new();
+    let colors = color_palette(
         &PEN_COLORS,
         None,
         glib::clone!(
             #[strong]
             target,
+            #[weak]
+            popover,
             move |color| {
                 if let Some(canvas) = target.canvas() {
                     canvas.edit(|engine| engine.change_selection_stroke_colors(color));
                 }
+                popover.popdown();
             }
         ),
-    ));
+    );
+    popover.set_child(Some(&colors));
+    row.append(
+        &gtk4::MenuButton::builder()
+            .icon_name("color-select-symbolic")
+            .tooltip_text("Recolor the selected strokes")
+            .popover(&popover)
+            .css_classes(["flat"])
+            .build(),
+    );
 
     row.append(&hint("Delete removes · Ctrl+C copies · Ctrl+V pastes"));
     row
@@ -1652,12 +1688,23 @@ fn color_palette(
                 .css_classes(["flat", "circular"])
                 .build();
             swatch.set_group(swatches.first());
-            let remember = remember.clone();
-            swatch.connect_toggled(move |b| {
-                if b.is_active() {
-                    on_pick(rgb(c));
-                    remember(rgb(c));
+            // The remembered color is applied when it is highlighted at
+            // start; after that, every click applies its color, also a click
+            // on the color that is highlighted already (e.g. to color
+            // selected text in that color).
+            let starting = {
+                let (ready, on_pick) = (ready.clone(), on_pick.clone());
+                move |b: &gtk4::ToggleButton| {
+                    if b.is_active() && !ready.get() {
+                        on_pick(rgb(c));
+                    }
                 }
+            };
+            swatch.connect_toggled(starting);
+            let remember = remember.clone();
+            swatch.connect_clicked(move |_| {
+                on_pick(rgb(c));
+                remember(rgb(c));
             });
             row.append(&swatch);
             swatches.push(swatch);
@@ -1991,6 +2038,137 @@ mod tests {
                 PressureCurve::Linear
             ));
         });
+    }
+
+    /// Every `T` inside `widget`, in order.
+    fn all<T: IsA<gtk4::Widget>>(widget: &gtk4::Widget) -> Vec<T> {
+        let mut found = Vec::new();
+        if let Some(w) = widget.downcast_ref::<T>() {
+            found.push(w.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            found.extend(all::<T>(&c));
+            child = c.next_sibling();
+        }
+        found
+    }
+
+    /// The colors given to parts of the (only) text box.
+    fn text_colors(canvas: &InkCanvas) -> Vec<(std::ops::Range<usize>, Color)> {
+        let content = canvas.engine_ref().extract_document_content();
+        let Some(vesper_engine::strokes::Stroke::TextStroke(text)) =
+            content.strokes.first().map(|s| &**s)
+        else {
+            panic!("no text box");
+        };
+        text.text_style
+            .ranged_text_attributes
+            .iter()
+            .filter_map(|a| match a.attribute {
+                TextAttribute::TextColor(c) => Some((a.range.clone(), c)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Select a word in a text box, click a color in the Text tool's bar:
+    /// that word gets the color. Also for the color that is already
+    /// highlighted in the bar (clicking it used to do nothing).
+    #[test]
+    fn selected_text_takes_the_clicked_color() {
+        gtk4::test_synced(|| {
+            let canvas = InkCanvas::new();
+            let toolbar = build(&Target::new(canvas.engine_config()), &Choices::default());
+            toolbar.show_on(&canvas);
+            toolbar.tools.set_active_name(Some(Tool::Text.id()));
+            canvas.edit(|engine| engine.insert_text("hello world".into(), None));
+            canvas.engine_mut().text_select_closest_word();
+            assert!(text_colors(&canvas).is_empty());
+
+            let stack = all::<gtk4::Stack>(toolbar.widget.upcast_ref())
+                .into_iter()
+                .find(|s| s.child_by_name(Tool::Text.id()).is_some())
+                .unwrap();
+            // The color buttons (not the font list's own button).
+            let swatches =
+                all::<gtk4::ToggleButton>(&stack.child_by_name(Tool::Text.id()).unwrap())
+                    .into_iter()
+                    .filter(|t| t.ancestor(gtk4::DropDown::static_type()).is_none())
+                    .collect::<Vec<_>>();
+            assert_eq!(swatches.len(), PEN_COLORS.len());
+            assert!(swatches[0].is_active(), "black starts highlighted");
+
+            // The highlighted color (black).
+            swatches[0].emit_clicked();
+            assert_eq!(text_colors(&canvas), vec![(6..11, rgb(PEN_COLORS[0]))]);
+            // Another color.
+            swatches[2].emit_clicked();
+            assert_eq!(text_colors(&canvas), vec![(6..11, rgb(PEN_COLORS[2]))]);
+        });
+    }
+
+    /// Pasting text with another tool makes a text box and keeps the tool;
+    /// with the Text tool it goes into the text box. When the note switches
+    /// tools by itself (pasting strokes selects them), the bar follows.
+    #[test]
+    fn paste_keeps_the_tool_bar_and_the_note_in_step() {
+        use vesper_engine::engine::StrokeContent;
+        use vesper_engine::strokes::resize::ImageSizeOption;
+        gtk4::test_synced(|| {
+            let canvas = InkCanvas::new();
+            let toolbar = build(&Target::new(canvas.engine_config()), &Choices::default());
+            toolbar.show_on(&canvas);
+            toolbar.follow(&canvas);
+            let shown = || toolbar.tools.active_name().map(|n| n.to_string());
+            let strokes = || canvas.engine_ref().extract_document_content().strokes.len();
+
+            // Pen: a text box, and still the pen.
+            toolbar.tools.set_active_name(Some(Tool::Pen.id()));
+            canvas.edit(|engine| engine.insert_text("pasted".into(), None));
+            assert_eq!(strokes(), 1);
+            assert_eq!(canvas.engine_ref().current_pen_style(), PenStyle::Brush);
+            assert_eq!(shown().as_deref(), Some(Tool::Pen.id()));
+
+            // Text tool, editing a box: the text goes into that box.
+            toolbar.tools.set_active_name(Some(Tool::Text.id()));
+            canvas.edit(|engine| engine.insert_text("one".into(), None));
+            canvas.edit(|engine| engine.insert_text(" two".into(), None));
+            assert_eq!(strokes(), 2);
+            assert_eq!(shown().as_deref(), Some(Tool::Text.id()));
+
+            // Pasted strokes are selected with the Select tool: the bar shows it.
+            toolbar.tools.set_active_name(Some(Tool::Pen.id()));
+            let content = canvas.engine_ref().extract_document_content();
+            canvas.edit(|engine| {
+                engine.insert_stroke_content(
+                    StrokeContent::default().with_strokes(content.strokes.clone()),
+                    na::vector![10.0, 10.0],
+                    ImageSizeOption::RespectOriginalSize,
+                )
+            });
+            assert_eq!(canvas.engine_ref().current_pen_style(), PenStyle::Selector);
+            assert_eq!(shown().as_deref(), Some(Tool::Select.id()));
+            // And choosing the pen again works.
+            toolbar.tools.set_active_name(Some(Tool::Pen.id()));
+            assert_eq!(canvas.engine_ref().current_pen_style(), PenStyle::Brush);
+        });
+    }
+
+    #[test]
+    fn engine_tools_map_to_bar_tools() {
+        use PenStyle::*;
+        assert_eq!(
+            tool_for(Brush, false, Some(Tool::Highlighter)),
+            Tool::Highlighter
+        );
+        assert_eq!(tool_for(Brush, false, Some(Tool::Text)), Tool::Pen);
+        assert_eq!(tool_for(Brush, true, Some(Tool::Select)), Tool::Highlighter);
+        assert_eq!(tool_for(Selector, false, Some(Tool::Pen)), Tool::Select);
+        assert_eq!(tool_for(Typewriter, false, None), Tool::Text);
+        assert_eq!(tool_for(Eraser, false, None), Tool::Eraser);
+        assert_eq!(tool_for(Shaper, false, None), Tool::Shapes);
+        assert_eq!(tool_for(Tools, false, None), Tool::More);
     }
 
     /// The toggle group (anywhere in `widget`) that has a toggle `name`.

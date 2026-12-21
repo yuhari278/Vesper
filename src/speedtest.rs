@@ -161,12 +161,17 @@ fn speed() {
                     block_on(crate::notefile::decode(bytes))
                 }
                 .unwrap();
+                let read = start.elapsed();
                 let mut engine = engine();
+                let main = Instant::now();
                 let _ = engine.load_snapshot(snapshot);
+                let main = main.elapsed();
                 let name = path.file_stem().unwrap().to_string_lossy().to_string();
                 println!(
-                    "{name}: opened in {:.0} ms",
-                    start.elapsed().as_secs_f64() * 1000.0
+                    "{name}: opened in {:.0} ms ({:.0} ms reading in the background, {:.1} ms on the main thread)",
+                    start.elapsed().as_secs_f64() * 1000.0,
+                    read.as_secs_f64() * 1000.0,
+                    main.as_secs_f64() * 1000.0
                 );
                 Run::new(engine).measure(&name);
             }

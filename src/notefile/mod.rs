@@ -80,7 +80,10 @@ pub fn from_bytes(bytes: &[u8]) -> anyhow::Result<EngineSnapshot> {
     // Upgrades from older versions go here once there are any, e.g.
     // `if head.version == 1 { json = upgrade_1_to_2(json)? }`.
     let note: schema::Note = serde_json::from_slice(&json).context("its note.json is damaged")?;
-    convert::from_note(&note, |name| read_file(&mut zip, name))
+    let mut snapshot = convert::from_note(&note, |name| read_file(&mut zip, name))?;
+    // Here (usually a background thread), not when the window shows it.
+    snapshot.prepare_geometry();
+    Ok(snapshot)
 }
 
 fn read_file(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> anyhow::Result<Vec<u8>> {

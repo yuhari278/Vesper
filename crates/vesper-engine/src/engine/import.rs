@@ -6,7 +6,7 @@ use crate::pens::Pen;
 use crate::pens::PenStyle;
 use crate::store::StrokeKey;
 use crate::store::chrono_comp::StrokeLayer;
-use crate::strokes::{BitmapImage, Stroke, VectorImage};
+use crate::strokes::{BitmapImage, Stroke, TextStroke, VectorImage};
 use crate::strokes::{Resize, resize::ImageSizeOption, resize::calculate_resize_ratio};
 use crate::{Engine, WidgetFlags};
 use futures::channel::oneshot;
@@ -322,6 +322,11 @@ impl Engine {
     }
 
     /// Insert text.
+    ///
+    /// Vesper: with the Text tool, into the text box being edited (or a new
+    /// one there). With any other tool, as a new text box, and the tool
+    /// stays: Rnote switched to the Text tool, which the tool bar didn't
+    /// show, so the note seemed stuck in it.
     pub fn insert_text(&mut self, text: String, pos: Option<na::Vector2<f64>>) -> WidgetFlags {
         let mut widget_flags = WidgetFlags::default();
 
@@ -329,10 +334,25 @@ impl Engine {
         let all_strokes = self.store.stroke_keys_as_rendered();
         self.store.set_selected_keys(&all_strokes, false);
 
-        widget_flags |= self.change_pen_style(PenStyle::Typewriter);
-
         if let Pen::Typewriter(typewriter) = self.penholder.current_pen_mut() {
             widget_flags |= typewriter.insert_text(text, pos, &mut engine_view_mut!(self));
+        } else {
+            let pos = pos.unwrap_or_else(|| {
+                self.camera.viewport().mins.coords + Stroke::IMPORT_OFFSET_DEFAULT
+            });
+            let (mut text_style, text_width) = {
+                let config = self.config.read();
+                let typewriter = &config.pens_config.typewriter_config;
+                (typewriter.text_style.clone(), typewriter.text_width())
+            };
+            text_style.ranged_text_attributes.clear();
+            text_style.set_max_width(Some(text_width));
+            let stroke = TextStroke::new(text, pos, text_style);
+            self.store.insert_stroke(Stroke::TextStroke(stroke), None);
+            widget_flags |= self.doc_resize_autoexpand();
+            widget_flags |= self.update_rendering_current_viewport();
+            widget_flags.store_modified = true;
+            widget_flags.resize = true;
         }
 
         widget_flags |= self.store.record(Instant::now());

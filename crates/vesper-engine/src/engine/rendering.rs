@@ -271,6 +271,10 @@ impl Engine {
                 .draw_strokes_to_gtk_snapshot(snapshot, doc_bounds, viewport, shown);
         }
         snapshot.restore();
+        // With highlights, the stroke being replayed is drawn with its own
+        // layer below. It is never below the highlights: replay only
+        // animates highlights and ink, while paper, PDF pages and pictures
+        // are always shown whole (see `ReplayView::shows`).
         if !use_blend {
             self.draw_replay_partial_to_gtk_snapshot(snapshot, |_| true)?;
         }
