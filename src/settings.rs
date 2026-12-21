@@ -110,8 +110,10 @@ pub enum DarkPages {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Renderer {
-    /// OpenGL with NVIDIA's own driver on Linux (GTK's Vulkan renderer left
-    /// bits of old text on screen there); otherwise GTK's choice.
+    /// OpenGL on Linux, GTK's choice elsewhere. GTK's own choice on Linux
+    /// is Vulkan, which left bits of old text on screen with NVIDIA's
+    /// driver, and with many highlights draws 2–5× slower and uses about
+    /// twice the memory per highlight (measured in U16).
     #[default]
     Automatic,
     OpenGl,
@@ -125,17 +127,12 @@ impl Renderer {
     /// The `GSK_RENDERER` value, or `None` for GTK's own choice.
     pub fn gsk_name(self) -> Option<&'static str> {
         match self {
-            Renderer::Automatic => nvidia_driver().then_some("gl"),
+            Renderer::Automatic => cfg!(target_os = "linux").then_some("gl"),
             Renderer::OpenGl => Some("gl"),
             Renderer::Vulkan => Some("vulkan"),
             Renderer::Software => Some("cairo"),
         }
     }
-}
-
-/// Whether NVIDIA's own (not the open Nouveau) driver is loaded.
-fn nvidia_driver() -> bool {
-    cfg!(target_os = "linux") && std::path::Path::new("/proc/driver/nvidia/version").exists()
 }
 
 /// When the highlighter (also underline, strike-through) snaps to PDF text.
@@ -257,8 +254,11 @@ mod tests {
         assert_eq!(Renderer::OpenGl.gsk_name(), Some("gl"));
         assert_eq!(Renderer::Vulkan.gsk_name(), Some("vulkan"));
         assert_eq!(Renderer::Software.gsk_name(), Some("cairo"));
-        // Automatic: OpenGL only with NVIDIA's driver.
-        assert_eq!(Renderer::Automatic.gsk_name().is_some(), nvidia_driver());
+        // Automatic: OpenGL on Linux.
+        assert_eq!(
+            Renderer::Automatic.gsk_name(),
+            cfg!(target_os = "linux").then_some("gl")
+        );
         // Stored by name; older settings files without it use Automatic.
         let json = serde_json::to_string(&Settings {
             renderer: Renderer::Vulkan,

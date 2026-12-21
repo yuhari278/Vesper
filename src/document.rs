@@ -45,8 +45,15 @@ fn note_filter() -> gio::ListStore {
 }
 
 /// Show a short message at the bottom of the window.
+/// Plain text: file names may contain "&" or "<", which a toast would
+/// otherwise read as markup (and then show nothing).
 pub fn toast(state: &State, message: &str) {
-    state.toasts.add_toast(adw::Toast::new(message));
+    state.toasts.add_toast(
+        adw::Toast::builder()
+            .title(message)
+            .use_markup(false)
+            .build(),
+    );
 }
 
 /// Make sure `note`'s changes are safe before its tab or the window
@@ -342,6 +349,7 @@ fn saved_as_copy(state: &State, original: &Path, copy: &Path) {
             display_name(original),
             display_name(copy)
         ))
+        .use_markup(false)
         .button_label("Open Other Version")
         .timeout(0)
         .build();
@@ -659,6 +667,7 @@ pub async fn import_rnote(state: State, path: PathBuf) -> bool {
             "Imported “{}” from Rnote. Save it to keep it as a Vesper note.",
             display_name(&path)
         ))
+        .use_markup(false)
         .button_label("Save…")
         .timeout(10)
         .build();
@@ -911,6 +920,23 @@ mod protection_tests {
             // The Rnote note itself is left as it was.
             assert_eq!(std::fs::read(&rnote).unwrap(), bytes);
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        });
+    }
+    /// A "&" in a folder or file name shows as "&" (tab tooltips are markup,
+    /// where a bare "&" made GTK show nothing).
+    #[test]
+    fn names_with_an_ampersand_show() {
+        gtk4::test_synced(|| {
+            let (dir, _, _) = open_note(0);
+            let folder = dir.path().join("Mechanics & Waves");
+            std::fs::create_dir(&folder).unwrap();
+            let note = folder.join("M&W.vspr");
+            std::fs::write(&note, note_bytes(1)).unwrap();
+            let open = open_window(&note);
+            assert!(run_until(|| open.strokes() == 1));
+            assert_eq!(open.window.title().as_deref(), Some("M&W – Vesper"));
+            let tip = open.state.note().page().unwrap().tooltip().unwrap();
+            assert!(tip.ends_with("Mechanics &amp; Waves/M&amp;W.vspr"), "{tip}");
         });
     }
 }

@@ -28,5 +28,6 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | U13 | [PDF page range and layout choice, Edit Pages (move, copy, delete, insert)](U13-pdf-pages.md) | ✅ Done (self-tested) · ⚠️ try dragging pages |
 | U14 | [Merged; notes open without freezing the window; small speed-ups](U14-tidy-ups.md) | ✅ Done (tested, measured) |
 | U15 | [Paste no longer gets stuck in Text; one recolour button for Select; colour selected text](U15-paste-and-colors.md) | ✅ Done (self-tested) · ⚠️ try pasting |
+| U16 | [Laptop crash traced; OpenGL by default on Linux; "&" in names (0.4.1)](U16-laptop-crash.md) | ✅ Done (mitigated) · ⚠️ crash cause not proven |
 
 Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).
