@@ -290,6 +290,8 @@ impl Engine {
             stroke_components: Arc::clone(&store_history_entry.stroke_components),
             chrono_components: Arc::clone(&store_history_entry.chrono_components),
             chrono_counter: store_history_entry.chrono_counter,
+            // The strokes in the store have their outlines.
+            geometry_ready: true,
         }
     }
 
@@ -913,6 +915,12 @@ impl Engine {
     pub fn handle_animation_frame(&mut self) {
         self.penholder
             .handle_animation_frame(&mut engine_view_mut!(self));
+    }
+
+    /// Vesper: the chosen pen style, without a temporary override (like
+    /// the stylus's eraser end).
+    pub fn current_pen_style(&self) -> PenStyle {
+        self.penholder.current_pen_style(&engine_view!(self))
     }
 
     pub fn current_pen_style_w_override(&self) -> PenStyle {

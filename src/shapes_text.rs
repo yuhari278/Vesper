@@ -139,8 +139,9 @@ mod tests {
             .text_style
             .font_family = crate::fonts::DEFAULT_FONT.into();
         let mut engine = engine_with(&config, PenStyle::Brush);
-        let flags = engine.insert_text("Question 1".into(), Some(na::vector![50.0, 60.0]));
-        assert_eq!(flags.enable_text_preprocessing, Some(true));
+        let _ = engine.insert_text("Question 1".into(), Some(na::vector![50.0, 60.0]));
+        // Pasting with the pen keeps the pen (see `Engine::insert_text`).
+        assert_eq!(engine.current_pen_style(), PenStyle::Brush);
         let strokes = strokes(&engine);
         let Some(Stroke::TextStroke(text)) = strokes.first() else {
             panic!("expected a text box, got {strokes:?}");

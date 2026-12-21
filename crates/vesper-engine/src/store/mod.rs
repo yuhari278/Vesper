@@ -133,7 +133,10 @@ impl StrokeStore {
         self.chrono_components = Arc::clone(&snapshot.chrono_components);
         self.chrono_counter = snapshot.chrono_counter;
 
-        self.update_geometry_for_strokes(&self.keys_unordered());
+        // Vesper: usually done already, on the thread that read the file.
+        if !snapshot.geometry_ready {
+            self.update_geometry_for_strokes(&self.keys_unordered());
+        }
         self.rebuild_selection_components_slotmap();
         self.rebuild_trash_components_slotmap();
         self.rebuild_render_components_slotmap();

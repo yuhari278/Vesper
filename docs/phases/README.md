@@ -24,7 +24,9 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | U9 | [Faster undo, redo, scrolling and zoom](U9-speed-ups.md) | ✅ Done (measured) · ⚠️ try it |
 | U10 | [Scroll bars, faster wheel, gliding flicks](U10-scrolling.md) | ✅ Done (self-tested) · ⚠️ try with touchpad and touch |
 | U11 | [Debug log](U11-debug-log.md) | ✅ Done (self-tested) |
-| U12 | [Debug review: two rendering fixes, faster undo and zoom, steadier tests](U12-debug-review.md) | ✅ Done (tested, measured) · ⚠️ 4 questions |
+| U12 | [Debug review: two rendering fixes, faster undo and zoom, steadier tests](U12-debug-review.md) | ✅ Done (tested, measured) · questions 1, 2, 4 done in U14 |
 | U13 | [PDF page range and layout choice, Edit Pages (move, copy, delete, insert)](U13-pdf-pages.md) | ✅ Done (self-tested) · ⚠️ try dragging pages |
+| U14 | [Merged; notes open without freezing the window; small speed-ups](U14-tidy-ups.md) | ✅ Done (tested, measured) |
+| U15 | [Paste no longer gets stuck in Text; one recolour button for Select; colour selected text](U15-paste-and-colors.md) | ✅ Done (self-tested) · ⚠️ try pasting |
 
 Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).

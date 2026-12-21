@@ -468,6 +468,7 @@ pub fn from_note(
         stroke_components: Arc::new(strokes),
         chrono_components: Arc::new(chrono),
         chrono_counter: t,
+        geometry_ready: false,
     })
 }
 
