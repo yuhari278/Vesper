@@ -121,35 +121,17 @@ pub fn build_with_state(
     toolbar.set_text_snap(settings.borrow().highlight_snap.engine());
     let sidebar = Sidebar::new();
     // The page settings change the note you're looking at.
-    let page_settings = PageSettings::new(
-        Rc::new(glib::clone!(
-            #[strong]
-            target,
-            #[strong]
-            settings,
-            move |change| {
-                if let Some(canvas) = target.canvas() {
-                    apply_page_settings(&canvas, &settings, change)
-                }
+    let page_settings = PageSettings::new(Rc::new(glib::clone!(
+        #[strong]
+        target,
+        #[strong]
+        settings,
+        move |change| {
+            if let Some(canvas) = target.canvas() {
+                apply_page_settings(&canvas, &settings, change)
             }
-        )),
-        Rc::new(glib::clone!(
-            #[strong]
-            target,
-            move |add| {
-                let Some(canvas) = target.canvas() else {
-                    return;
-                };
-                let mut flags = if add {
-                    canvas.engine_mut().doc_add_page_fixed_size()
-                } else {
-                    canvas.engine_mut().doc_remove_page_fixed_size()
-                };
-                flags.store_modified = true;
-                canvas.handle_widget_flags(flags);
-            }
-        )),
-    );
+        }
+    )));
 
     // --- Header bar -------------------------------------------------------
     let sidebar_button = gtk4::ToggleButton::builder()
@@ -391,6 +373,25 @@ pub fn build_with_state(
                 "Nothing to replay yet: this note has no writing",
             ));
         }
+    });
+    add_action(&state, "edit-pages", |s| {
+        let note = s.note();
+        if note.pages.borrow().is_some() {
+            crate::pagemanager::close(&note, None);
+        } else {
+            crate::pagemanager::open(s, &note);
+        }
+    });
+    // A blank page after the one in the middle of the view.
+    add_action(&state, "add-page", |s| {
+        let canvas = s.canvas();
+        if !canvas.engine_ref().has_pages() {
+            return;
+        }
+        let after = canvas.engine_ref().current_page() + 1;
+        canvas.edit(|engine| engine.insert_pages(after, 1, Vec::new()));
+        s.toasts
+            .add_toast(adw::Toast::new(&format!("Added page {}", after + 1)));
     });
     add_action(&state, "import-rnote", |s| {
         document::spawn(s, document::import_rnote_dialog)

@@ -13,23 +13,26 @@
 
 use crate::canvas::InkCanvas;
 use crate::document::{self, default_folder, toast, write_file};
+use crate::pdfpages;
 use crate::window::State;
 use adw::prelude::*;
 use anyhow::Context;
 use gtk4::{gdk, gio, glib};
 use std::path::{Path, PathBuf};
 use vesper_compose::ext::Vector2Ext;
+use vesper_engine::document::Layout;
 use vesper_engine::engine::StrokeContent;
 use vesper_engine::engine::export::{
     DocExportFormat, DocExportPrefs, DocPagesExportFormat, DocPagesExportPrefs,
     SelectionExportFormat, SelectionExportPrefs,
 };
 use vesper_engine::engine::import::{PdfImportPageSpacing, PdfImportPagesType};
+use vesper_engine::engine::pages as pdf_pages;
 use vesper_engine::strokes::resize::ImageSizeOption;
 use vesper_engine::strokes::{Resize, Stroke};
 
 /// Picture file types that can be inserted (besides SVG).
-const PICTURE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
+pub(crate) const PICTURE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
 
 /// What kind of file something is.
 #[derive(Debug, PartialEq)]
@@ -56,29 +59,46 @@ fn kind_of(path: &Path) -> Option<Kind> {
 
 /// "Import PDF or Picture…": pick a file, then import it.
 pub async fn import_dialog(state: State) {
+    // Into the note you're looking at now (even if you switch tabs while
+    // the dialog is open).
+    let canvas = state.canvas();
+    let types = ["pdf", "svg"]
+        .into_iter()
+        .chain(PICTURE_EXTENSIONS)
+        .collect::<Vec<_>>();
+    if let Some(path) =
+        pick_file(&state, "Import PDF or Picture", "PDFs and pictures", &types).await
+    {
+        import_file(&state, &canvas, path, None).await;
+    }
+}
+
+/// Ask for a file of one of the `types` (file name extensions) to read.
+pub(crate) async fn pick_file(
+    state: &State,
+    title: &str,
+    filter_name: &str,
+    types: &[&str],
+) -> Option<PathBuf> {
     let filter = gtk4::FileFilter::new();
-    filter.set_name(Some("PDFs and pictures"));
-    for ext in ["pdf", "svg"].iter().chain(PICTURE_EXTENSIONS.iter()) {
+    filter.set_name(Some(filter_name));
+    for ext in types {
         filter.add_suffix(ext);
     }
     let filters = gio::ListStore::new::<gtk4::FileFilter>();
     filters.append(&filter);
     let dialog = gtk4::FileDialog::builder()
-        .title("Import PDF or Picture")
+        .title(title)
         .filters(&filters)
         .build();
-    // Into the note you're looking at now (even if you switch tabs while
-    // the dialog is open).
-    let canvas = state.canvas();
-    if let Some(folder) = default_folder(&state, &state.note()) {
+    if let Some(folder) = default_folder(state, &state.note()) {
         dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
     }
-    if let Ok(file) = dialog.open_future(Some(&state.window)).await {
-        match file.path() {
-            Some(path) => import_file(&state, &canvas, path, None).await,
-            None => toast(&state, "Can only import files from local folders"),
-        }
+    let file = dialog.open_future(Some(&state.window)).await.ok()?;
+    if file.path().is_none() {
+        toast(state, "Can only import files from local folders");
     }
+    file.path()
 }
 
 /// Import the file at `path` into `canvas`'s note. `at` is a point on the
@@ -100,7 +120,7 @@ pub async fn import_file(
         let (bytes, _) = gio::File::for_path(&path).load_contents_future().await?;
         let bytes = bytes.to_vec();
         match kind {
-            Kind::Pdf => import_pdf(state, canvas, bytes).await,
+            Kind::Pdf => import_pdf(state, canvas, bytes, &file_name(&path)).await,
             Kind::Svg => import_picture(canvas, bytes, true, at).await,
             Kind::Picture => import_picture(canvas, bytes, false, at).await,
             Kind::Note => unreachable!(),
@@ -116,36 +136,63 @@ pub async fn import_file(
     }
 }
 
-/// Import all pages of a PDF so you can write on them.
+/// Import pages of a PDF so you can write on them. A dialog asks which
+/// pages, and whether the note has pages or is an infinite canvas.
 ///
 /// - Into an **empty** note: the note's pages take the PDF's page size,
 ///   one PDF page per note page (like OneNote's "printout").
 /// - Into a note **with content**: the PDF pages are added after the last
-///   page that has something on it, as wide as the note's pages.
-async fn import_pdf(state: &State, canvas: &InkCanvas, bytes: Vec<u8>) -> anyhow::Result<()> {
+///   page that has something on it, as large as fits on the note's pages.
+async fn import_pdf(
+    state: &State,
+    canvas: &InkCanvas,
+    bytes: Vec<u8>,
+    name: &str,
+) -> anyhow::Result<()> {
+    let info =
+        pdf_pages::pdf_info(&bytes, None).context("the PDF is damaged or password-protected")?;
     let (empty, insert_at) = pdf_placement(&canvas.engine_ref());
-    {
+    let infinite_now = !empty && !canvas.engine_ref().has_pages();
+    let Some(choice) = pdfpages::ask(state, name, info.pages, Some(infinite_now)).await else {
+        return Ok(());
+    };
+    let insert_at = if empty {
         let config = canvas.engine_config();
         let mut config = config.write();
         let prefs = &mut config.import_prefs.pdf_import_prefs;
         prefs.pages_type = PdfImportPagesType::Vector; // sharp at every zoom
         prefs.page_width_perc = 100.0;
         prefs.page_spacing = PdfImportPageSpacing::OnePerDocumentPage;
-        prefs.adjust_document = empty;
-    }
+        prefs.adjust_document = true;
+        insert_at
+    } else {
+        pdfpages::fit_to_pages(canvas, &info, insert_at)
+    };
     // Shown until the import is done (big PDFs take a few seconds).
     let busy = adw::Toast::builder()
         .title("Importing PDF…")
         .timeout(0)
         .build();
     state.toasts.add_toast(busy.clone());
-    let receiver = canvas
-        .engine_ref()
-        .generate_pdf_pages_from_bytes(bytes, insert_at, None, None);
+    let receiver = canvas.engine_ref().generate_pdf_pages_from_bytes(
+        bytes,
+        insert_at,
+        Some(choice.pages),
+        None,
+    );
     let result = receiver.await;
     busy.dismiss();
     let pages = result?.context("the PDF is damaged or password-protected")?;
-    canvas.edit(|engine| engine.import_generated_content(pages, empty));
+    canvas.edit(|engine| {
+        let mut flags = engine.import_generated_content(pages, empty);
+        if choice.infinite {
+            flags |= engine.set_doc_layout(Layout::Infinite);
+        } else if !engine.has_pages() {
+            flags |= engine.set_doc_layout(Layout::FixedSize);
+        }
+        flags.refresh_ui = true;
+        flags
+    });
     Ok(())
 }
 
@@ -447,7 +494,7 @@ fn note_name(state: &State) -> String {
     state.note().name()
 }
 
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
