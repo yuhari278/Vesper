@@ -40,8 +40,6 @@ const PAPER_COLORS: [(f64, f64, f64); 3] =
 
 /// A change to the page settings, applied by the window.
 pub type ChangeFn = Rc<dyn Fn(&dyn Fn(&mut DocumentConfig))>;
-/// Add (`true`) or remove (`false`) a page in "Fixed number of pages" layout.
-pub type PageCountFn = Rc<dyn Fn(bool)>;
 
 pub struct PageSettings {
     pub button: gtk4::MenuButton,
@@ -49,13 +47,14 @@ pub struct PageSettings {
     size: gtk4::DropDown,
     landscape: gtk4::Switch,
     pattern: gtk4::DropDown,
-    page_count_row: gtk4::Box,
+    /// "Add Page After This One" and "Edit Pages…": only for notes with pages.
+    pages_row: gtk4::Box,
     /// True while `refresh` sets the controls, so they don't apply changes back.
     updating: Rc<Cell<bool>>,
 }
 
 impl PageSettings {
-    pub fn new(on_change: ChangeFn, on_page_count: PageCountFn) -> Self {
+    pub fn new(on_change: ChangeFn) -> Self {
         let updating = Rc::new(Cell::new(false));
 
         let layout = dropdown(LAYOUTS.iter().map(|(_, n)| *n));
@@ -135,13 +134,29 @@ impl PageSettings {
             paper.append(&button);
         }
 
-        // Only useful in "Fixed number of pages" layout.
-        let page_count_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        for (label, add) in [("Add Page", true), ("Remove Last Page", false)] {
-            let button = gtk4::Button::with_label(label);
-            let on_page_count = on_page_count.clone();
-            button.connect_clicked(move |_| on_page_count(add));
-            page_count_row.append(&button);
+        // Only for notes with pages (see `refresh`).
+        let pages_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let popover = gtk4::Popover::new();
+        for (label, action, tip) in [
+            (
+                "Add Page After This One",
+                "win.add-page",
+                "A blank page after the page in the middle of the view",
+            ),
+            (
+                "Edit Pages…",
+                "win.edit-pages",
+                "Move, copy, delete and insert pages",
+            ),
+        ] {
+            let button = gtk4::Button::builder()
+                .label(label)
+                .action_name(action)
+                .tooltip_text(tip)
+                .build();
+            let popover = popover.clone();
+            button.connect_clicked(move |_| popover.popdown());
+            pages_row.append(&button);
         }
 
         let grid = gtk4::Grid::builder()
@@ -167,7 +182,7 @@ impl PageSettings {
             widget.set_halign(gtk4::Align::Start);
             grid.attach(widget, 1, row as i32, 1, 1);
         }
-        grid.attach(&page_count_row, 0, 5, 2, 1);
+        grid.attach(&pages_row, 0, 5, 2, 1);
         let hint = gtk4::Label::builder()
             .label("New notes use these settings too.")
             .css_classes(["dim-label", "caption"])
@@ -175,10 +190,11 @@ impl PageSettings {
             .build();
         grid.attach(&hint, 0, 6, 2, 1);
 
+        popover.set_child(Some(&grid));
         let button = gtk4::MenuButton::builder()
             .icon_name("document-page-setup-symbolic")
             .tooltip_text("Page settings")
-            .popover(&gtk4::Popover::builder().child(&grid).build())
+            .popover(&popover)
             .build();
 
         Self {
@@ -187,7 +203,7 @@ impl PageSettings {
             size,
             landscape,
             pattern,
-            page_count_row,
+            pages_row,
             updating,
         }
     }
@@ -216,8 +232,7 @@ impl PageSettings {
         {
             self.pattern.set_selected(i as u32);
         }
-        self.page_count_row
-            .set_visible(config.layout == Layout::FixedSize);
+        self.pages_row.set_visible(config.layout.is_fixed_width());
         self.updating.set(false);
     }
 }

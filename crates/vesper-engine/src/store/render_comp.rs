@@ -564,15 +564,7 @@ impl StrokeStore {
     pub(crate) fn has_highlighters_in(&self, viewport: Aabb) -> bool {
         self.stroke_keys_as_rendered_intersecting_bounds(viewport)
             .into_iter()
-            .any(|key| self.layer_of(key) == StrokeLayer::Highlighter)
-    }
-
-    /// Vesper: the layer a stroke is drawn in.
-    #[cfg(feature = "ui")]
-    fn layer_of(&self, key: StrokeKey) -> StrokeLayer {
-        self.chrono_components
-            .get(key)
-            .map_or(StrokeLayer::UserLayer(0), |c| c.layer)
+            .any(|key| self.layer_of(key) == Some(StrokeLayer::Highlighter))
     }
 
     /// Draw the strokes in `viewport`. Vesper: only the strokes that
@@ -594,7 +586,7 @@ impl StrokeStore {
 
         for key in self.stroke_keys_as_rendered_intersecting_bounds(viewport) {
             let t = self.chrono_components.get(key).map_or(0, |c| c.t());
-            if !include(&self.layer_of(key), t) {
+            if !include(&self.layer_of(key).unwrap_or(StrokeLayer::UserLayer(0)), t) {
                 continue;
             }
             if let Some(stroke) = self.stroke_components.get(key)

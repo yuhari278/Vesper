@@ -25,5 +25,6 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | U10 | [Scroll bars, faster wheel, gliding flicks](U10-scrolling.md) | ✅ Done (self-tested) · ⚠️ try with touchpad and touch |
 | U11 | [Debug log](U11-debug-log.md) | ✅ Done (self-tested) |
 | U12 | [Debug review: two rendering fixes, faster undo and zoom, steadier tests](U12-debug-review.md) | ✅ Done (tested, measured) · ⚠️ 4 questions |
+| U13 | [PDF page range and layout choice, Edit Pages (move, copy, delete, insert)](U13-pdf-pages.md) | ✅ Done (self-tested) · ⚠️ try dragging pages |
 
 Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).

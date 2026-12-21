@@ -3,6 +3,7 @@ pub mod animation;
 pub mod config;
 pub mod export;
 pub mod import;
+pub mod pages;
 pub mod rendering;
 pub mod snapshot;
 pub mod strokecontent;
@@ -322,6 +323,7 @@ impl Engine {
         // updates the rendering (done once, at the end).
         self.store.undo(now)
             | self.document.resize_autoexpand(&self.store, &self.camera)
+            | self.grow_pages_to_content()
             | self.current_pen_update_state()
             | self.update_rendering_current_viewport()
     }
@@ -332,6 +334,7 @@ impl Engine {
         // updates the rendering (done once, at the end).
         self.store.redo(now)
             | self.document.resize_autoexpand(&self.store, &self.camera)
+            | self.grow_pages_to_content()
             | self.current_pen_update_state()
             | self.update_rendering_current_viewport()
     }
