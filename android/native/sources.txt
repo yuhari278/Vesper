@@ -1,0 +1,17 @@
+# The C libraries under Vesper's engine: name, version, SHA-256, address.
+# Versions and checksums as in GStreamer's cerbero, which builds the same
+# libraries for Android.
+libffi 3.2.9999.5 b4d403932a8860589e571300e807e40bb4f7d9d2630c8ec19c29fb9e7b0fd227 https://gitlab.freedesktop.org/gstreamer/meson-ports/libffi/-/archive/meson-3.2.9999.5/libffi-meson-3.2.9999.5.tar.bz2
+pcre2 10.42 8d36cd8cb6ea2a4c2bb358ff6411b0c788633a2a45dabbf1aeb4b701d1b5e840 https://github.com/PhilipHazel/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.bz2
+proxy-libintl 0.5 f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303 https://github.com/frida/proxy-libintl/archive/refs/tags/0.5.tar.gz
+expat 2.7.1 354552544b8f99012e5062f7d570ec77f14b412a3ff5c7d8d0dae62c0d217c30 https://github.com/libexpat/libexpat/releases/download/R_2_7_1/expat-2.7.1.tar.xz
+libpng 1.6.56 f7d8bf1601b7804f583a254ab343a6549ca6cf27d255c302c47af2d9d36a6f18 https://downloads.sourceforge.net/project/libpng/libpng16/1.6.56/libpng-1.6.56.tar.xz
+pixman 0.46.4 a098c33924754ad43f981b740f6d576c70f9ed1006e12221b1845431ebce1239 https://www.x.org/releases/individual/lib/pixman-0.46.4.tar.xz
+freetype 2.13.3 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289 https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz
+fontconfig 2.16.1 f4577b62f3a909597c9fb032c6a7a2ae39649ed8ce7048b615a48f32abc0d53a https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.16.1/fontconfig-2.16.1.tar.xz
+fribidi 1.0.16 1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz
+glib 2.82.4 37dd0877fe964cd15e9a2710b044a1830fb1bd93652a6d0cb6b8b2dff187c709 https://download.gnome.org/sources/glib/2.82/glib-2.82.4.tar.xz
+harfbuzz 10.4.0 480b6d25014169300669aa1fc39fb356c142d5028324ea52b3a27648b9beaad8 https://github.com/harfbuzz/harfbuzz/releases/download/10.4.0/harfbuzz-10.4.0.tar.xz
+libxml2 2.14.5 03d006f3537616833c16c53addcdc32a0eb20e55443cba4038307e3fa7d8d44b https://download.gnome.org/sources/libxml2/2.14/libxml2-2.14.5.tar.xz
+cairo 1.18.6 1c767308174337a74694da0f3ec069c271452163a1ef4540964c50c301f157d4 https://cairographics.org/releases/cairo-1.18.6.tar.xz
+pango 1.56.2 03b7afd7ed730bef651155cbfb5320556b8ef92b0dc04abbb9784dcd4057afe7 https://download.gnome.org/sources/pango/1.56/pango-1.56.2.tar.xz

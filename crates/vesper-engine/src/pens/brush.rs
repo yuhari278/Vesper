@@ -26,7 +26,7 @@ use vesper_compose::penpath::{Element, PenPath, Segment};
 enum BrushState {
     Idle,
     Drawing {
-        path_builder: Box<dyn Buildable<Emit = Segment>>,
+        path_builder: Box<dyn Buildable<Emit = Segment> + Send>,
         current_stroke_key: StrokeKey,
         preview_style: Style,
         /// Vesper: set once Shift is held: the stroke is a straight line.
@@ -389,7 +389,7 @@ fn new_builder(
     builder_type: PenPathBuilderType,
     element: Element,
     now: Instant,
-) -> Box<dyn Buildable<Emit = Segment>> {
+) -> Box<dyn Buildable<Emit = Segment> + Send> {
     match builder_type {
         PenPathBuilderType::Simple => Box::new(PenPathSimpleBuilder::start(element, now)),
         PenPathBuilderType::Curved => Box::new(PenPathCurvedBuilder::start(element, now)),

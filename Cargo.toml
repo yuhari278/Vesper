@@ -5,6 +5,8 @@
 #   - crates/vesper-engine and crates/vesper-compose are Vesper's own engine:
 #     it started as a copy of Rnote v0.14.2's engine (GPL-3.0) and is now
 #     changed freely, without following Rnote (see crates/ENGINE.md).
+#   - crates/vesper-notefile reads and writes .vspr files
+#   - crates/vesper-android connects the engine to the Android app (android/)
 
 [package]
 name = "vesper"
@@ -17,6 +19,7 @@ description = "Personal pen-first note taking app"
 [dependencies]
 vesper-engine = { workspace = true, features = ["ui"] }
 vesper-compose = { workspace = true }
+vesper-notefile = { workspace = true }
 adw = { workspace = true }
 anyhow = { workspace = true }
 gtk4 = { workspace = true }
@@ -35,7 +38,12 @@ zip = { workspace = true }
 tempfile = { workspace = true }
 
 [workspace]
-members = ["crates/vesper-compose", "crates/vesper-engine"]
+members = [
+    "crates/vesper-android",
+    "crates/vesper-compose",
+    "crates/vesper-engine",
+    "crates/vesper-notefile",
+]
 resolver = "2"
 
 # The engine crates read these shared values with "xxx.workspace = true".
@@ -52,6 +60,7 @@ version = "0.1.0"
 [workspace.dependencies]
 vesper-compose = { version = "0.1.0", path = "crates/vesper-compose" }
 vesper-engine = { version = "0.1.0", path = "crates/vesper-engine" }
+vesper-notefile = { version = "0.1.0", path = "crates/vesper-notefile" }
 
 adw = { version = "0.8.0", package = "libadwaita", features = ["v1_7"] }
 anyhow = "1.0"
@@ -80,6 +89,7 @@ image = { version = "0.25.6", default-features = false, features = [
 ] }
 ink-stroke-modeler-rs = "0.1.0"
 itertools = "0.14.0"
+jni = "0.21.1"
 kurbo = "0.11.2"
 librsvg = "=2.61"
 nalgebra = { version = "0.34.0", features = ["serde-serialize"] }

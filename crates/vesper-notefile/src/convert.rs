@@ -8,9 +8,8 @@
 //! rounds them when it copies a note (a thousandth of a pixel), and kept
 //! as they are elsewhere, so saving and opening gives back the same note.
 
-use super::schema as s;
+use crate::schema as s;
 use anyhow::{Context, bail};
-use gtk4::glib;
 use slotmap::{SecondaryMap, SlotMap};
 use std::sync::Arc;
 use vesper_compose::penpath::{Element, Segment};

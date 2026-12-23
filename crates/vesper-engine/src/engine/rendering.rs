@@ -333,20 +333,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Vesper: whether the highlighter (brush in marker style) is the
-    /// current tool, so its stroke in progress is drawn like a highlight.
-    #[cfg(feature = "ui")]
-    fn highlighter_pen_active(&self) -> bool {
-        use crate::engine_view;
-        use crate::pens::PenStyle;
-        use crate::pens::pensconfig::brushconfig::BrushStyle;
-
-        self.penholder
-            .current_pen_style_w_override(&engine_view!(self))
-            == PenStyle::Brush
-            && self.config.read().pens_config.brush_config.style == BrushStyle::Marker
-    }
-
     #[cfg(feature = "ui")]
     fn draw_document_shadow_to_gtk_snapshot(&self, snapshot: &gtk4::Snapshot) {
         use crate::Document;

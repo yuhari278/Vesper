@@ -1,0 +1,26 @@
+[package]
+authors.workspace = true
+description = "Vesper's engine for the Android app (android/)"
+edition.workspace = true
+license.workspace = true
+name = "vesper-android"
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+# cdylib: libvesper_android.so, loaded by the app. lib: for the Rust tests.
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+# Without the "ui" feature, so no GTK.
+vesper-compose = { workspace = true }
+vesper-engine = { workspace = true }
+vesper-notefile = { workspace = true }
+
+anyhow = { workspace = true }
+cairo-rs = { workspace = true }
+futures = { workspace = true }
+jni = { workspace = true }
+nalgebra = { workspace = true }
+parry2d-f64 = { workspace = true }

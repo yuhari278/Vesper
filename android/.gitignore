@@ -1,0 +1,9 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+# This computer's Android SDK folder
+local.properties
+# Built from crates/vesper-android (see README.md)
+app/src/main/jniLibs/

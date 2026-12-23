@@ -15,6 +15,7 @@ pub mod drawable;
 pub mod engine;
 pub mod ext;
 pub mod fileformats;
+pub mod fonts; // Vesper
 pub mod image;
 pub mod pdftext; // Vesper
 pub mod pens;

@@ -23,7 +23,7 @@ use vesper_compose::penpath::Element;
 enum ShaperState {
     Idle,
     BuildShape {
-        builder: Box<dyn Buildable<Emit = Shape>>,
+        builder: Box<dyn Buildable<Emit = Shape> + Send>,
     },
 }
 
@@ -271,7 +271,7 @@ fn new_builder(
     builder_type: ShapeBuilderType,
     element: Element,
     now: Instant,
-) -> Box<dyn Buildable<Emit = Shape>> {
+) -> Box<dyn Buildable<Emit = Shape> + Send> {
     match builder_type {
         ShapeBuilderType::Arrow => Box::new(ArrowBuilder::start(element, now)),
         ShapeBuilderType::Line => Box::new(LineBuilder::start(element, now)),

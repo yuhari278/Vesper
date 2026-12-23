@@ -12,7 +12,7 @@
   patches": Vesper changes it freely and does not follow Rnote's updates.
   An improvement from Rnote can still be copied over by hand.
 - **Notes are not saved in the engine's format any more** (phase U3): Vesper
-  writes its own `.vspr` files (`src/notefile/`), so changing the engine
+  writes its own `.vspr` files (`crates/vesper-notefile`), so changing the engine
   can't break saved notes. The engine still reads `.rnote` files, for
   *Import Rnote Note*.
 
@@ -59,3 +59,6 @@ difference: `diff -ru <rnote checkout>/crates/rnote-engine crates/vesper-engine`
 | 2026-12-21 | engine `image.rs` (`to_rendernode`, `surface_into_rgba_bytes`), `svg.rs` | A picture that is only moved is a plain texture node (no transform node); cairo's pixels are turned into RGBA in place instead of copied first | U14: one GTK object and one copy less per stroke picture (not measurable in the speed test) |
 | 2026-12-21 | engine `engine/import.rs` (`insert_text`) | Pasting text with a tool other than Text makes a text box and keeps the tool (with Text it still goes into the box being edited) | U15: Rnote switched to the Text tool, which the tool bar didn't show, so the note seemed stuck in Text |
 | 2026-12-21 | engine `engine/mod.rs` (`Engine::current_pen_style`) | The chosen pen style without a temporary override | U15: the tool bar follows the note's tool, not the stylus's eraser end |
+| 2026-12-23 | engine `engine/cairo_view.rs` (new: `Engine::{draw_to_cairo, pen_bounds_on_view}`; `highlighter_pen_active` moved here from `rendering.rs`), `store/render_comp.rs` (`stroke_images`, was the test-only `rendered_images`; `stroke`) | Draws the view with cairo alone, in the same order as `draw_to_gtk_snapshot` | A1: Android has no GTK |
+| 2026-12-23 | engine `fonts.rs` (new: `register`, `pin_serif`, moved from the app's `src/fonts.rs`) | Adds Vesper's fonts and pins "serif" | A1: both apps must draw text the same |
+| 2026-12-23 | engine `pens/brush.rs`, `pens/shaper.rs`, `pens/tools/laser.rs` (`Box<dyn Buildable + Send>`) | Without GTK the engine can move between threads | A1: the Android app opens and saves on another thread |

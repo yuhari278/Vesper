@@ -29,5 +29,6 @@ One report per milestone, written after the milestone is tested. Each covers wha
 | U14 | [Merged; notes open without freezing the window; small speed-ups](U14-tidy-ups.md) | ✅ Done (tested, measured) |
 | U15 | [Paste no longer gets stuck in Text; one recolour button for Select; colour selected text](U15-paste-and-colors.md) | ✅ Done (self-tested) · ⚠️ try pasting |
 | U16 | [Laptop crash traced; OpenGL by default on Linux; "&" in names (0.4.1)](U16-laptop-crash.md) | ✅ Done (mitigated) · ⚠️ crash cause not proven |
+| A1 | [Android baseline: Kotlin app on Vesper's engine](A1-android-baseline.md) | 🚧 Builds with the engine for phones, tested on the computer · ⚠️ not run on a phone yet |
 
 Changes to the engine (started from Rnote, now Vesper's own) are always also listed in [`crates/ENGINE.md`](../../crates/ENGINE.md).

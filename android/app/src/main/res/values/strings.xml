@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">Vesper</string>
+    <string name="untitled">Untitled note</string>
+
+    <string name="pen">Pen</string>
+    <string name="highlighter">Highlighter</string>
+    <string name="eraser">Eraser</string>
+    <string name="color">Color %1$d</string>
+    <string name="width">Width %1$s</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+
+    <string name="menu">Menu</string>
+    <string name="new_note">New note</string>
+    <string name="open">Open…</string>
+    <string name="save">Save</string>
+    <string name="save_as">Save as…</string>
+    <string name="finger_writes">Write with a finger</string>
+    <string name="fit_width">Fit page to screen</string>
+
+    <string name="saved">Saved</string>
+    <string name="cannot_open">Can\'t open this note: %1$s</string>
+    <string name="cannot_save">Can\'t save the note: %1$s</string>
+    <string name="sketch_only">Sketch mode: this build has no Vesper engine, so notes can\'t be opened or saved.</string>
+    <string name="discard_title">Discard this note?</string>
+    <string name="discard_text">It has changes that aren\'t saved.</string>
+    <string name="discard">Discard</string>
+    <string name="cancel">Cancel</string>
+</resources>

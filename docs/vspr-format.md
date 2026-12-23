@@ -2,7 +2,7 @@
 
 A Vesper note is one `.vspr` file. It is an ordinary **zip** archive, so
 any zip tool can open it and look inside. The program's own description of
-the format is `src/notefile/schema.rs`; this page explains it for people.
+the format is `crates/vesper-notefile/src/schema.rs`; this page explains it for people.
 **Keep the two in step.**
 
 ## What is inside the zip

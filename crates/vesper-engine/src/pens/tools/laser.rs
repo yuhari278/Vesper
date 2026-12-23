@@ -45,7 +45,7 @@ impl Trail {
 #[derive(Debug)]
 pub struct LaserTool {
     state: ToolsState,
-    path_builder: Option<Box<dyn Buildable<Emit = Segment>>>,
+    path_builder: Option<Box<dyn Buildable<Emit = Segment> + Send>>,
     trails: Vec<Trail>,
 }
 

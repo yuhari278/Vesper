@@ -2,6 +2,7 @@ use super::*;
 use gtk4::glib;
 use serde_json::json;
 use slotmap::{SecondaryMap, SlotMap};
+use std::io::{Cursor, Read, Write};
 use std::sync::Arc;
 use vesper_compose::penpath::{Element, Segment};
 use vesper_compose::shapes::{
@@ -26,6 +27,16 @@ use vesper_engine::strokes::{
     BitmapImage, BrushStroke, ShapeStroke, Stroke, TextStroke, VectorImage,
 };
 use vesper_engine::{Camera, Image};
+use vesper_notefile::{MIME_TYPE, convert};
+use zip::write::SimpleFileOptions;
+use zip::{ZipArchive, ZipWriter};
+
+/// A file inside a note.
+fn read_file(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> anyhow::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    zip.by_name(name)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
 
 /// Everything the engine knows about a note that a file has to keep, as
 /// the engine itself writes it out (so nothing can be overlooked): page

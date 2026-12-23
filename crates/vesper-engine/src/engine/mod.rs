@@ -1,5 +1,6 @@
 // Modules
 pub mod animation;
+mod cairo_view; // Vesper
 pub mod config;
 pub mod export;
 pub mod import;
@@ -1006,7 +1007,7 @@ mod render_race_tests {
 
         let top = engine
             .store
-            .rendered_images(key)
+            .stroke_images(key)
             .iter()
             .map(|image| image.rect.bounds().mins.y)
             .fold(f64::MAX, f64::min);
